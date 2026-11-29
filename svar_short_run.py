@@ -31,7 +31,7 @@ ys_delta['infl_cpi_urban'] = np.log(ys['cpi_urban']).diff() * 100.0
 
 ys_delta['d_unrate'] = ys['unrate'].diff()
 ys_delta['d_fedfunds'] = ys['fedfunds'].diff()
-ys_delta['credit_spread'] = ys['credit_spread']
+ys_delta['d_credit_spread'] = ys['credit_spread'].diff()
 
 ys_delta = ys_delta.dropna()
 
@@ -39,7 +39,7 @@ ys_delta = ys_delta.dropna()
 # Endogenous stationary macroeconomic vector (y_t)
 macro_variables = [
     'dln_indpro', 'dln_iputil', 'dln_rpce', 'infl_cpiaucsl',
-    'infl_cpi_urban', 'd_unrate', 'd_fedfunds', 'credit_spread'
+    'infl_cpi_urban', 'd_unrate', 'd_fedfunds', 'd_credit_spread'
 ]
 # Physical climate context / surrogate vector (u_t / C_t) for CDANs & SVAR
 climate_variables = ['us_tavg_anom', 'us_tmax_anom', 'zndx']
@@ -161,6 +161,8 @@ print(f"\nFlagged Spurious Low-Complexity Pairs (|rho| >= {rho_cutoff} & J_LZ < 
 
 # High-level CDANs class & visualization methods
 from cdans import CDANs, plot_process_graph, plot_time_series_graph
+from joblib import Parallel, delayed
+
 
 # Low-level step functions exposed by the cdans library
 from cdans.steps import (
@@ -203,6 +205,9 @@ model_cdans = CDANs(
 
 result = model_cdans.fit(data_matrix)
 
+
+
+
 # with open('result.pkl', 'wb') as f:
 #     pickle.dump(result, f)
 import pickle
@@ -239,5 +244,5 @@ print(df_contemp_adj.to_string())
 # -------------------------------------------------------------------------
 # 4. SAVE AGGREGATE PROCESS GRAPH & TIME-UNROLLED DAG VISUALIZATIONS
 # -------------------------------------------------------------------------
-plot_process_graph(result.graph, save_path="cdans_macro_climate_process_graph.png")
-plot_time_series_graph(result.graph, save_path="cdans_macro_climate_unrolled_graph.png")
+plot_process_graph(result.graph, var_names = var_names, save_path="cdans_macro_climate_process_graph.png")
+plot_time_series_graph(result.graph, var_names = var_names, save_path="cdans_macro_climate_unrolled_graph.png")
