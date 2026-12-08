@@ -294,10 +294,15 @@ climate_df = pd.DataFrame({
     "PHDI":        phdi_raw.set_index("Date")["Value"],
     "ZNDX":        zndx_raw.set_index("Date")["Value"]
 })
+
+aci = pd.read_excel('ACI.xlsx', sheet_name='ACI Combined Monthly')
+aci = pd.DataFrame(aci.iloc[39,2:].values, index=pd.to_datetime({'year': aci.iloc[5,2:], 'month': aci.iloc[6,2:], 'day': 1}), columns=['ACI'])
+
 climate_df.index = pd.to_datetime(climate_df.index.astype(str), format="%Y%m").to_period("M").to_timestamp()
-climate_df = pd.concat([climate_df, us_tavg, us_tmax, co2], axis=1)
+climate_df = pd.concat([climate_df, us_tavg, us_tmax, co2, aci], axis=1)
 
 climate_df.columns = [_.lower() for _ in climate_df.columns]
 
+#pd.concat([macro_df, climate_df], axis=1).to_csv("macro_climate_data.csv", index=True, sort='True')
 #.to_period("M").to_timestamp()
 #df_tavg_anomaly.plot(subplots=True); plt.show()
