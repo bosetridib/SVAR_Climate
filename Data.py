@@ -303,6 +303,6 @@ climate_df = pd.concat([climate_df, us_tavg, us_tmax, co2, aci], axis=1)
 
 climate_df.columns = [_.lower() for _ in climate_df.columns]
 
-#pd.concat([macro_df, climate_df], axis=1).to_csv("macro_climate_data.csv", index=True, sort='True')
+#pd.concat([macro_df, climate_df], axis=1, sort=True).to_csv("macro_climate_data.csv", index=True)
 #.to_period("M").to_timestamp()
 #df_tavg_anomaly.plot(subplots=True); plt.show()
