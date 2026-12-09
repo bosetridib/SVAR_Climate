@@ -7,7 +7,7 @@ import matplotlib.pyplot as plt
 # ==============================================================================
 # 1. FETCH ALL MACROECONOMIC SERIES FROM FRED VIA WEB.DATAREADER
 # ==============================================================================
-start_date = datetime.datetime(1950, 1, 1)
+start_date = datetime.datetime(1900, 1, 1)
 end_date = datetime.datetime(2026, 10, 31)
 
 # Combined list of FRED tickers for Idea 1 and Idea 2
