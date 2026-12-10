@@ -215,15 +215,14 @@ fred_macro_variables = {
     },
 }
 
-# Fetch Seasonally Adjusted Monthly U.S. Macroeconomic Series from FRED
+# Fetch Monthly U.S. Macroeconomic Series from FRED
 macro = web.DataReader(list(fred_macro_variables), "fred", start=start_date, end=end_date)
 macro.index = macro.index.to_period('M').to_timestamp()
 
 # Obtain Kilian (2009) Monthly Global Real Economic Activity Index (1968-2026)
-greai = pd.read_csv("https://kvasilopoulos.github.io/econdata/data/k2009.csv").set_index("date")
-greai.index = pd.to_datetime(greai.index).to_period('M').to_timestamp()
-greai.name = "greai"
-greai = greai.loc[start_date:end_date]
+igrea = pd.read_csv("https://kvasilopoulos.github.io/econdata/data/k2009.csv").set_index("date")
+igrea.index = pd.to_datetime(igrea.index).to_period('M').to_timestamp()
+igrea = igrea.loc[start_date:end_date]
 
 # Obtain Baker, Bloom, & Davis (2016) Monthly U.S. Economic Policy Uncertainty Index (1900-2026)
 epu = pd.read_csv("https://kvasilopoulos.github.io/econdata/data/bbd2016.csv").set_index("date").loc[:,'epu_news']
@@ -249,8 +248,11 @@ acm.index = pd.to_datetime(acm.index).to_period('M').to_timestamp()
 acm = acm.loc[start_date:end_date]
 
 # Shiller's excess CAPE yield (monthly, 1881-2026) "https://eco3min.fr/dataset/excess-cape-yield.csv"
+excess_cape = pd.read_excel('ie_data.xls', sheet_name='Data', skiprows=7, usecols=[0,16], index_col=0).dropna()
+excess_cape.index = pd.to_datetime((excess_cape.index*10000 + 1).astype(int).astype(str), format="%Y%m%d").to_period('M').to_timestamp()
+excess_cape = excess_cape.loc[start_date:end_date]
 
-macro_df = pd.concat([macro, greai, epu, gz[['gz_spread','ebp']], jln, acm], axis=1, sort=True)
+macro_df = pd.concat([macro, igrea, epu, gz[['gz_spread','ebp']], jln, acm, excess_cape], axis=1, sort=True)
 
 # Separetely adding the manually calculated labor productivity and credit spread columns
 macro_df["labor_productivity"] = macro_df["IPMANSICS"] / (macro_df["MANEMP"] * macro_df["AWHMAN"])
@@ -324,8 +326,21 @@ co2 = pd.read_csv("https://gml.noaa.gov/webdata/ccgg/trends/co2/co2_mm_mlo.csv",
 co2 = pd.DataFrame(co2["deseasonalized"].values, index=pd.to_datetime(co2[["year", "month"]].assign(day=1)), columns=["co2"])
 
 # Fetch Actuaries Climate Index (ACI) from local Excel file (due to no API access without terms of use agreement)
-aci = pd.read_excel('ACI.xlsx', sheet_name='ACI Combined Monthly')
-aci = pd.DataFrame(aci.iloc[39,2:].values, index=pd.to_datetime({'year': aci.iloc[5,2:], 'month': aci.iloc[6,2:], 'day': 1}), columns=['ACI'])
+aci = {_: pd.read_excel('ACI.xlsx', sheet_name=_, engine='calamine') for _ in [
+    'Rx5Day Monthly',
+    'T90 Monthly',
+    'WP90 Monthly',
+    'ACI Combined Monthly'
+]}
+aci = pd.concat(
+    [
+        pd.DataFrame(
+            {_.split()[0] : aci[_].iloc[22,2:].values},
+            index=pd.to_datetime({'year': aci[_].iloc[5,2:], 'month': aci[_].iloc[6,2:], 'day': 1})
+        ) for _ in aci
+    ],
+    axis = 1, sort=True
+)
 
 climate_df = pd.concat([climate_df, co2, aci, global_land_ocean, global_ocean], axis=1, sort=True)
 
