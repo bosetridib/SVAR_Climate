@@ -5,303 +5,332 @@ import pandas_datareader.data as web
 import matplotlib.pyplot as plt
 
 # ==============================================================================
-# 1. FETCH ALL MACROECONOMIC SERIES FROM FRED VIA WEB.DATAREADER
+# 1. FETCH ALL MACROECONOMIC SERIES FROM FRED AND INDEPENDENT SOURCES
 # ==============================================================================
 start_date = datetime.datetime(1900, 1, 1)
-end_date = datetime.datetime(2026, 10, 31)
+end_date = datetime.datetime(2026, 12, 31)
 
 # Combined list of FRED tickers for Idea 1 and Idea 2
 fred_macro_variables = {
-    # =========================================================================
-    # 1. INDUSTRIAL PRODUCTION & CAPACITY (Physical Output by Stage & Sector)
-    # =========================================================================
-    'INDPRO': (
-        "Industrial Production: Total Index | "
-        "Intuition: Broad headline measure of real physical output across all U.S. factories, mines, and electric/gas utilities (excludes services, retail, and construction). | "
-        "Examples: Cars, semiconductors, refined gasoline, mined coal, residential electricity."
-    ),
-    'TCU': (
-        "Capacity Utilization: Total Index | "
-        "Intuition: Percentage of total sustainable maximum production capacity currently in use across manufacturing, mining, and utilities; high values signal supply bottlenecks and inflation pressure. | "
-        "Examples: Assembly line run-rates at auto plants, refinery operating rates, steel mill utilization."
-    ),
-    'IPMANSICS': (
-        "Industrial Production: Manufacturing (SIC) | "
-        "Intuition: Physical output strictly from manufacturing plants (using the historical Standard Industrial Classification), stripping out mining and utilities from INDPRO. | "
-        "Examples: Machinery, chemicals, processed food, motor vehicles, electronics, apparel."
-    ),
-    'IPFINAL': (
-        "Industrial Production: Final Products (Market Group) | "
-        "Intuition: Finished physical goods ready for final use by households or businesses, rather than inputs to be processed further (splits into IPCONGD + IPBUSEQ). | "
-        "Examples: Passenger cars, laptops, commercial aircraft, household appliances, packaged groceries."
-    ),
-    'IPCONGD': (
-        "Industrial Production: Consumer Goods | "
-        "Intuition: Total physical output of goods destined for household consumption (combines durable and nondurable consumer goods). | "
-        "Examples: Pickup trucks, refrigerators, prescription drugs, gasoline, breakfast cereal, clothing."
-    ),
-    'IPDCONGD': (
-        "Industrial Production: Durable Consumer Goods | "
-        "Intuition: Output of long-lasting household goods (lifespan of 3+ years); highly sensitive to interest rates and consumer credit cycles. | "
-        "Examples: Automobiles, washing machines, riding lawnmowers, home furniture, TVs, carpeting."
-    ),
-    'IPBUSEQ': (
-        "Industrial Production: Equipment: Business Equipment | "
-        "Intuition: Physical output of capital goods bought by firms to produce other goods and services; a direct monthly proxy for business fixed investment (CapEx). | "
-        "Examples: Commercial jets, factory robotics, servers, farm tractors, medical imaging scanners, delivery trucks."
-    ),
-    'IPMAT': (
-        "Industrial Production: Materials | "
-        "Intuition: Upstream industrial inputs, raw materials, and intermediate components used by factories to make final products. | "
-        "Examples: Unfinished steel coils, industrial chemicals, microchips, paper pulp, crude oil, auto transmissions."
-    ),
-    'IPUTIL': (
-        "Industrial Production: Utilities: Electric and Gas Utilities (NAICS = 2211,2) | "
-        "Intuition: Physical volume of electricity and natural gas distributed to residential, commercial, and industrial users. | "
-        "Examples: Kilowatt-hours of grid electricity, cubic feet of piped natural gas for home heating."
-    ),
-    'IPG2211S': (
-        "Industrial Production: Utilities: Electric Power Generation, Transmission, and Distribution (NAICS = 2211) | "
-        "Intuition: Pure electricity output sub-index of IPUTIL (excludes natural gas utilities); reflects both industrial power demand and weather/cooling loads. | "
-        "Examples: Coal, natural gas, nuclear, hydro, wind, and solar power fed into the electrical grid."
-    ),
+    # --- Output & Capacity ---
+    "INDPRO": {
+        "name": "Industrial Production Index",
+        "definition": "Total real output across U.S. manufacturing, mining, and electric/gas utilities.",
+        "examples": ["Auto assembly plants", "Crude oil extraction", "Electric power generation"],
+    },
+    "TCU": {
+        "name": "Capacity Utilization: Total Index",
+        "definition": "Percentage of total sustainable industrial production capacity currently in active use.",
+        "examples": ["80 percent utilization during tight supply", "65 percent utilization during deep recessions"],
+    },
+    "IPMANSICS": {
+        "name": "Industrial Production: Manufacturing (SIC)",
+        "definition": "Real physical output specifically within the U.S. manufacturing sector.",
+        "examples": ["Steel milling", "Chemical refining", "Machinery fabrication"],
+    },
+    "IPFINAL": {
+        "name": "Industrial Production: Final Products",
+        "definition": "Real output of finished goods ready for household consumption or business investment.",
+        "examples": ["Packaged consumer electronics", "Commercial delivery trucks"],
+    },
+    "IPCONGD": {
+        "name": "Industrial Production: Consumer Goods",
+        "definition": "Real output of finished goods produced primarily for household purchase.",
+        "examples": ["Apparel", "Packaged groceries", "Passenger cars"],
+    },
+    "IPDCONGD": {
+        "name": "Industrial Production: Durable Consumer Goods",
+        "definition": "Real output of long-lasting household goods with an expected lifespan of 3+ years.",
+        "examples": ["Refrigerators and washing machines", "Home furniture", "SUVs"],
+    },
+    "IPBUSEQ": {
+        "name": "Industrial Production: Business Equipment",
+        "definition": "Real output of capital goods purchased by firms to produce other goods and services.",
+        "examples": ["Industrial CNC machines", "Commercial aircraft", "Enterprise servers"],
+    },
+    "IPMAT": {
+        "name": "Industrial Production: Materials",
+        "definition": "Real output of raw and intermediate inputs requiring further processing.",
+        "examples": ["Rolled sheet steel", "Industrial chemicals", "Semiconductor wafers"],
+    },
+    "IPUTIL": {
+        "name": "Industrial Production: Electric and Gas Utilities",
+        "definition": "Real output of electricity generation and natural gas distribution.",
+        "examples": ["Residential grid electricity", "Commercial natural gas heating"],
+    },
+    "IPG2211S": {
+        "name": "Industrial Production: Electric Power Generation, Transmission, and Distribution",
+        "definition": "Real output strictly for the electric power industry (NAICS 2211), excluding gas.",
+        "examples": ["Peak summer air-conditioning load", "Industrial kilowatt-hours supplied"],
+    },
 
-    # =========================================================================
-    # 2. PRICES, INFLATION & COMMODITIES (Supply Chain to Consumer Checkout)
-    # =========================================================================
-    'WTISPLC': (
-        "Spot Crude Oil Price: West Texas Intermediate (WTI) | "
-        "Intuition: Benchmark dollar price per barrel of U.S. light sweet crude oil delivered at Cushing, Oklahoma; the primary upstream energy shock variable. | "
-        "Examples: Unrefined light sweet crude oil (feedstock for gasoline, diesel, and jet fuel)."
-    ),
-    'PPIENG': (
-        "Producer Price Index by Commodity: Fuels and Related Products and Power | "
-        "Intuition: Wholesale price index for energy inputs paid or received by domestic producers across the economy (not seasonally adjusted). | "
-        "Examples: Wholesale gasoline, diesel fuel, crude petroleum, industrial electric power, utility natural gas, coal."
-    ),
-    'WPSID61': (
-        "Producer Price Index by Commodity: Intermediate Demand: Processed Goods for Intermediate Demand | "
-        "Intuition: B2B pipeline inflation—prices charged by manufacturers for partially finished goods sold to other businesses as production inputs. | "
-        "Examples:Structural steel, plastic resins, lumber, industrial chemicals, diesel fuel for trucking, flour sold to bakeries."
-    ),
-    'WPSFD49207': (
-        "Producer Price Index by Commodity: Final Demand: Finished Goods | "
-        "Intuition: Factory-gate/wholesale prices of completed goods ready for sale to retail distributors or end-users (excludes services). | "
-        "Examples: Wholesale price of new cars shipped to dealerships, packaged food sold to supermarkets, factory machinery."
-    ),
-    'WPSFD4111': (
-        "Producer Price Index by Commodity: Final Demand: Finished Consumer Foods | "
-        "Intuition: Wholesale/farm-to-retail gate prices for foods ready for household consumption, before supermarket markups. | "
-        "Examples: Boxed beef, pasteurized milk, fresh fruits and vegetables, bakery products, roasted coffee."
-    ),
-    'CPIAUCSL': (
-        "Consumer Price Index for All Urban Consumers: All Items in U.S. City Average | "
-        "Intuition: Headline retail inflation measuring out-of-pocket prices paid by urban households for a fixed basket of goods and services. | "
-        "Examples: Apartment rent, owners' equivalent rent, groceries, pump gasoline, used cars, doctor visits, airline tickets."
-    ),
-    'CPILFESL': (
-        "Consumer Price Index for All Urban Consumers: All Items Less Food and Energy | "
-        "Intuition: 'Core CPI'—strips out volatile food and energy prices from CPIAUCSL to reveal underlying, sticky retail inflation trends. | "
-        "Examples: Housing shelter/rent, auto insurance, medical care, apparel, new/used vehicles, restaurant meals, tuition."
-    ),
-    'CUSR0000SA0L2': (
-        "Consumer Price Index for All Urban Consumers: All Items Less Shelter | "
-        "Intuition: Headline CPI excluding housing shelter costs; useful for tracking non-housing inflation since CPI rent measures lag market rents. | "
-        "Examples: Groceries, gasoline, utilities, vehicles, clothing, medical services, streaming subscriptions."
-    ),
-    'PCEPI': (
-        "Personal Consumption Expenditures: Chain-Type Price Index | "
-        "Intuition: The Federal Reserve's preferred headline inflation gauge; unlike fixed-weight CPI, it accounts for consumer substitution and includes expenses paid on behalf of households. | "
-        "Examples: Household retail goods/services plus employer-paid health insurance, Medicare/Medicaid payments, and financial services."
-    ),
-    'MICH': (
-        "University of Michigan: Inflation Expectation | "
-        "Intuition: Survey-based median expected price change (%) over the next 12 months reported by U.S. households; gauges whether consumer inflation expectations are anchored. | "
-        "Examples: Household expectations for next year's grocery, gas, and general living costs."
-    ),
+    # --- Energy & Producer Prices ---
+    "WTISPLC": {
+        "name": "Spot Crude Oil Price: West Texas Intermediate (WTI)",
+        "definition": "Benchmark U.S. crude oil spot price in dollars per barrel.",
+        "examples": ["$75/bbl Cushing, Oklahoma delivery price", "2022 energy shock price spikes"],
+    },
+    "PPIENG": {
+        "name": "Producer Price Index: Fuels and Related Products and Power",
+        "definition": "Wholesale price index for energy commodities sold by domestic producers.",
+        "examples": ["Refined diesel fuel", "Wholesale natural gas", "Commercial electricity tariffs"],
+    },
+    "WPSID61": {
+        "name": "Producer Price Index: Processed Goods for Intermediate Demand",
+        "definition": "Wholesale price changes for processed inputs used in subsequent manufacturing or construction.",
+        "examples": ["Lumber for homebuilders", "Bulk plastics", "Industrial lubricants"],
+    },
+    "WPSFD49207": {
+        "name": "Producer Price Index: Finished Goods",
+        "definition": "Wholesale prices received by producers for completed goods ready for final sale.",
+        "examples": ["Factory-gate pricing for appliances", "Wholesale pharmaceuticals"],
+    },
+    "WPSFD4111": {
+        "name": "Producer Price Index: Finished Consumer Foods",
+        "definition": "Wholesale price changes for processed foods ready for retail distribution.",
+        "examples": ["Packaged meat products", "Dairy products", "Baked goods at wholesale"],
+    },
 
-    # =========================================================================
-    # 3. LABOR MARKET, HOURS & WAGES (Household & Establishment Surveys)
-    # =========================================================================
-    'PAYEMS': (
-        "All Employees, Total Nonfarm | "
-        "Intuition: Headline 'Nonfarm Payrolls' from the establishment survey; counts total paid U.S. workers excluding farm, private household, and nonprofit/self-employed workers. | "
-        "Examples: Corporate office workers, factory staff, retail cashiers, nurses, teachers, construction crews."
-    ),
-    'CE16OV': (
-        "Employment Level | "
-        "Intuition: Total number of employed civilians (age 16+) from the household survey; broader than PAYEMS because it includes farm workers, the self-employed, and gig workers. | "
-        "Examples: Salaried employees plus freelance contractors, Uber drivers, small business owners, and agricultural workers."
-    ),
-    'UNRATE': (
-        "Unemployment Rate | "
-        "Intuition: Headline U-3 unemployment rate—percentage of the civilian labor force (age 16+) who are jobless and actively looked for work in the past 4 weeks. | "
-        "Examples: Laid-off workers, recent graduates, and re-entrants actively submitting job applications."
-    ),
-    'MANEMP': (
-        "All Employees, Manufacturing | "
-        "Intuition: Total payroll employment across all U.S. durable and nondurable manufacturing plants; highly cyclical indicator of industrial labor demand. | "
-        "Examples: Auto assembly workers, machinists, chemical plant operators, food processing workers."
-    ),
-    'DMANEMP': (
-        "All Employees, Durable Goods | "
-        "Intuition: Payroll employment in factories producing long-lasting goods (subset of MANEMP); the most cyclically sensitive segment of manufacturing jobs. | "
-        "Examples: Workers manufacturing aerospace parts, motor vehicles, primary metals, industrial machinery, and furniture."
-    ),
-    'USCONS': (
-        "All Employees, Construction | "
-        "Intuition: Total payroll employment in residential, commercial, and heavy civil construction; tightly linked to housing starts and interest rates. | "
-        "Examples: Homebuilders, commercial electricians, plumbers, highway paving crews, roofers."
-    ),
-    'AWHMAN': (
-        "Average Weekly Hours of Production and Nonsupervisory Employees, Manufacturing | "
-        "Intuition: Leading business-cycle indicator—factories adjust existing workers' weekly hours and overtime before hiring or laying off staff (MANEMP). | "
-        "Examples: Weekly shift hours and overtime clocked by floor machinists and assembly line workers."
-    ),
-    'AHETPI': (
-        "Average Hourly Earnings of Production and Nonsupervisory Employees, Total Private | "
-        "Intuition: Wage inflation gauge tracking average hourly pay for non-management private-sector workers (~80% of private payrolls). | "
-        "Examples: Hourly wages of retail associates, warehouse workers, nurses, construction tradespeople, and factory staff."
-    ),
+    # --- Consumer Prices & Inflation Expectations ---
+    "CPIAUCSL": {
+        "name": "Consumer Price Index: All Items (Headline CPI)",
+        "definition": "Average retail price change of a fixed basket of goods and services bought by urban consumers.",
+        "examples": ["Retail gasoline", "Grocery bills", "Apartment rent", "Medical visits"],
+    },
+    "CPILFESL": {
+        "name": "Consumer Price Index: All Items Less Food and Energy (Core CPI)",
+        "definition": "Headline CPI excluding volatile food and energy components to capture underlying inflation.",
+        "examples": ["Housing rent", "Auto insurance", "Apparel", "Airline fares"],
+    },
+    "CUSR0000SA0L2": {
+        "name": "Consumer Price Index: All Items Less Shelter",
+        "definition": "Urban consumer inflation excluding housing rent and owners' equivalent rent.",
+        "examples": ["Groceries", "Motor fuel", "Healthcare", "Household furnishings"],
+    },
+    "PCEPI": {
+        "name": "Personal Consumption Expenditures: Chain-Type Price Index (Headline PCE)",
+        "definition": "Broad consumption price index accounting for consumer substitution across goods.",
+        "examples": ["Shifting from beef to chicken when beef prices spike", "Healthcare paid via insurance"],
+    },
+    "PCEPILFE": {
+        "name": "PCE Excluding Food and Energy (Core PCE)",
+        "definition": "Underlying consumption inflation excluding food and energy; the Federal Reserve's main target.",
+        "examples": ["Financial services", "Outpatient hospital care", "Software subscriptions"],
+    },
+    "MICH": {
+        "name": "University of Michigan: Inflation Expectation",
+        "definition": "Median expected percentage price change over the next 12 months from household surveys.",
+        "examples": ["Households expecting 3.2 percent inflation next year", "Expectation surges during gas spikes"],
+    },
 
-    # =========================================================================
-    # 4. PERSONAL INCOME & REAL CONSUMPTION (Household Demand)
-    # =========================================================================
-    'RPI': (
-        "Real Personal Income | "
-        "Intuition: Total inflation-adjusted income received by all U.S. individuals from all sources before taxes. | "
-        "Examples: Wages and salaries, proprietor income, rental income, dividends, interest, plus government transfer payments (Social Security, unemployment)."
-    ),
-    'W875RX1': (
-        "Real Personal Income Excluding Current Transfer Receipts | "
-        "Intuition: Core organic household income—strips government transfers out of RPI to measure inflation-adjusted income earned strictly from market economic activity (key NBER recession indicator). | "
-        "Examples: Paychecks, employer benefits, small business profits, dividends, and interest (excludes Social Security, stimulus checks, and Medicare)."
-    ),
-    'DPCERA3M086SBEA': (
-        "Real Personal Consumption Expenditures (Quantity Index) | "
-        "Intuition: Monthly chain-type quantity index measuring the real physical volume of goods and services bought by U.S. households (~68% of U.S. GDP). | "
-        "Examples: Inflation-adjusted household spending on cars, groceries, rent, healthcare, dining out, and travel."
-    ),
+    # --- Labor Market ---
+    "PAYEMS": {
+        "name": "All Employees, Total Nonfarm",
+        "definition": "Total U.S. payroll jobs across non-agricultural establishments (Establishment Survey).",
+        "examples": ["Full-time factory workers", "Part-time retail cashiers", "Public school teachers"],
+    },
+    "CE16OV": {
+        "name": "Employment Level (Household Survey)",
+        "definition": "Total employed civilians aged 16+, including self-employed and agricultural workers.",
+        "examples": ["Freelance consultants", "Small business owners", "Salaried employees"],
+    },
+    "UNRATE": {
+        "name": "Unemployment Rate",
+        "definition": "Percentage of the civilian labor force without a job and actively seeking work.",
+        "examples": ["Laid-off workers applying for jobs", "Recent graduates interviewing"],
+    },
+    "MANEMP": {
+        "name": "All Employees, Manufacturing",
+        "definition": "Total nonfarm payroll jobs in durable and nondurable goods manufacturing.",
+        "examples": ["Assembly line technicians", "Food processing plant staff"],
+    },
+    "DMANEMP": {
+        "name": "All Employees, Durable Goods",
+        "definition": "Nonfarm payroll jobs specifically in industries producing long-lasting goods.",
+        "examples": ["Aerospace machinists", "Semiconductor fab workers", "Auto plant employees"],
+    },
+    "USCONS": {
+        "name": "All Employees, Construction",
+        "definition": "Total nonfarm payroll jobs in residential, commercial, and infrastructure building.",
+        "examples": ["Electricians on commercial sites", "Highway paving crews", "Home framers"],
+    },
+    "AWHMAN": {
+        "name": "Average Weekly Hours: Manufacturing",
+        "definition": "Mean weekly hours worked (including overtime) by production and nonsupervisory factory staff.",
+        "examples": ["41.5 hours/week during order backlogs", "38.0 hours/week when shifts are cut"],
+    },
+    "AHETPI": {
+        "name": "Average Hourly Earnings: Total Private",
+        "definition": "Mean nominal hourly wage paid to production and nonsupervisory private-sector workers.",
+        "examples": ["$30.50/hour average wage across retail, hospitality, and manufacturing"],
+    },
 
-    # =========================================================================
-    # 5. INTEREST RATES, YIELDS & CREDIT SPREADS (Monetary Policy & Financial Conditions)
-    # =========================================================================
-    'FEDFUNDS': (
-        "Federal Funds Effective Rate | "
-        "Intuition: The central monetary policy rate—volume-weighted median overnight interest rate at which depository institutions lend reserve balances to each other. | "
-        "Examples: Overnight interbank reserve loans that anchor prime rates, SOFR, and short-term borrowing costs."
-    ),
-    'GS1': (
-        "Market Yield on U.S. Treasury Securities at 1-Year Constant Maturity | "
-        "Intuition: Risk-free short-term government bond yield; heavily reflects bond market expectations of the Fed's policy path over the next 12 months. | "
-        "Examples: Secondary-market yield on 1-year U.S. Treasury bills/notes."
-    ),
-    'GS10': (
-        "Market Yield on U.S. Treasury Securities at 10-Year Constant Maturity | "
-        "Intuition: Benchmark long-term risk-free interest rate; reflects long-run growth and inflation expectations plus term premium, directly driving mortgage and corporate borrowing rates. | "
-        "Examples: 10-Year U.S. Treasury note yield (benchmark for 30-year fixed mortgages and corporate bonds)."
-    ),
-    'AAA': (
-        "Moody's Seasoned Aaa Corporate Bond Yield | "
-        "Intuition: Average yield on long-term corporate bonds issued by the highest-credit-quality ('prime' investment-grade) U.S. corporations with minimal default risk. | "
-        "Examples: Long-term bonds (20+ year maturity) of top-rated blue-chip firms like Microsoft or Johnson & Johnson."
-    ),
-    'BAA': (
-        "Moody's Seasoned Baa Corporate Bond Yield | "
-        "Intuition: Average yield on long-term corporate bonds at the lowest tier of investment grade (just above junk/high-yield); sensitive to corporate default risk. | "
-        "Examples: Long-term bonds of medium-grade industrial, utility, and BBB/Baa-rated corporations."
-    ),
-    'BAA10YM': (
-        "Moody's Seasoned Baa Corporate Bond Yield Relative to Yield on 10-Year Treasury Constant Maturity | "
-        "Intuition: Classic corporate credit spread (BAA minus GS10); measures the extra yield investors demand for bearing corporate default and liquidity risk—spikes during financial stress and recessions. | "
-        "Examples: Yield spread between lower-tier investment-grade corporate debt (BAA) and risk-free 10-Year Treasuries (GS10)."
-    ),
+    # --- Income & Consumption ---
+    "RPI": {
+        "name": "Real Personal Income",
+        "definition": "Total inflation-adjusted income received by individuals from all sources.",
+        "examples": ["Wages and salaries", "Stock dividends", "Social Security checks"],
+    },
+    "W875RX1": {
+        "name": "Real Personal Income Excluding Current Transfer Receipts",
+        "definition": "Inflation-adjusted market income earned from production, excluding government aid.",
+        "examples": ["Private wages", "Proprietors' business income", "Rental income (excludes stimulus/UI)"],
+    },
+    "DPCERA3M086SBEA": {
+        "name": "Real Personal Consumption Expenditures (Quantity Index)",
+        "definition": "Inflation-adjusted volume of goods and services purchased by U.S. households.",
+        "examples": ["Real restaurant meals", "Units of electronics bought", "Medical procedures"],
+    },
+
+    # --- Interest Rates & Credit Spreads ---
+    "FEDFUNDS": {
+        "name": "Federal Funds Effective Rate",
+        "definition": "Volume-weighted average overnight interest rate at which banks lend reserves to each other.",
+        "examples": ["5.33 percent overnight rate during restrictive Fed policy", "0.08 percent near the zero lower bound"],
+    },
+    "GS1": {
+        "name": "1-Year Treasury Constant Maturity Rate",
+        "definition": "Annualized yield on 1-year U.S. government debt, reflecting near-term Fed rate expectations.",
+        "examples": ["Pricing benchmark for short-term corporate notes and adjustable loans"],
+    },
+    "GS10": {
+        "name": "10-Year Treasury Constant Maturity Rate",
+        "definition": "Benchmark long-term risk-free U.S. government bond yield.",
+        "examples": ["Anchor rate for 30-year fixed mortgages and equity valuation discount rates"],
+    },
+    "AAA": {
+        "name": "Moody's Seasoned Aaa Corporate Bond Yield",
+        "definition": "Yield on top-rated U.S. corporate bonds with minimal default risk.",
+        "examples": ["Long-term bonds issued by Microsoft or Johnson & Johnson"],
+    },
+    "BAA": {
+        "name": "Moody's Seasoned Baa Corporate Bond Yield",
+        "definition": "Yield on lower-investment-grade corporate bonds carrying moderate credit risk.",
+        "examples": ["Long-term debt issued by cyclical airlines or mid-tier manufacturers"],
+    },
+    "BAA10YM": {
+        "name": "Moody's Baa Corporate Bond Yield Relative to 10-Year Treasury",
+        "definition": "Corporate credit spread (BAA minus GS10) measuring market default risk aversion.",
+        "examples": ["1.5 percent spread in calm expansions", "5.0 percent+ spike during financial stress"],
+    },
 }
 
-# 1. Fetch Seasonally Adjusted Monthly U.S. Macroeconomic Series from FRED
+# Fetch Seasonally Adjusted Monthly U.S. Macroeconomic Series from FRED
 macro = web.DataReader(list(fred_macro_variables), "fred", start=start_date, end=end_date)
-macro.index = macro.index.to_period("M").to_timestamp()
-# macro.apply(pd.Series.first_valid_index)
-# macro.notna().idxmin()
+macro.index = macro.index.to_period('M').to_timestamp()
 
-# 4. Obtain Kilian (2009) Monthly Global Real Economic Activity Index (1968-2026)
+# Obtain Kilian (2009) Monthly Global Real Economic Activity Index (1968-2026)
 greai = pd.read_csv("https://kvasilopoulos.github.io/econdata/data/k2009.csv").set_index("date")
-greai.index = pd.to_datetime(greai.index).to_period("M").to_timestamp()
+greai.index = pd.to_datetime(greai.index).to_period('M').to_timestamp()
 greai.name = "greai"
 greai = greai.loc[start_date:end_date]
 
-# 5. Obtain Baker, Bloom, & Davis (2016) Monthly U.S. Economic Policy Uncertainty Index (1900-2026)
-epu = pd.read_csv("https://kvasilopoulos.github.io/econdata/data/bbd2016.csv").set_index("date").iloc[:,0]
-epu.name = "epu"
-epu.index = pd.to_datetime(epu.index).to_period("M").to_timestamp()
+# Obtain Baker, Bloom, & Davis (2016) Monthly U.S. Economic Policy Uncertainty Index (1900-2026)
+epu = pd.read_csv("https://kvasilopoulos.github.io/econdata/data/bbd2016.csv").set_index("date").loc[:,'epu_news']
+epu.index = pd.to_datetime(epu.index).to_period('M').to_timestamp()
 epu = epu.loc[start_date:end_date]
 
-# 2. Obtain Gilchrist & Zakrajsek (2012) Monthly Excess Bond Premium & Credit Spread (1973-2026)
-gz_url = "https://kvasilopoulos.github.io/econdata/data/gz2012.csv"
-gz = pd.read_csv(gz_url).set_index('date')
-gz.index = pd.to_datetime(gz.index).to_period("M").to_timestamp()
+# Obtain Gilchrist & Zakrajsek (2012) Monthly Excess Bond Premium & Credit Spread (1973-2026)
+gz = pd.read_csv("https://kvasilopoulos.github.io/econdata/data/gz2012.csv").set_index('date')
+gz.index = pd.to_datetime(gz.index).to_period('M').to_timestamp()
 gz = gz.loc[start_date:end_date]
 
-# 3. Obtain Jurado, Ludvigson, & Ng (2015) Monthly Macro, Financial, and Real Uncertainty (1960-2026)
-jln_url = "https://kvasilopoulos.github.io/econdata/data/jln2015.csv"
-jln = pd.read_csv(jln_url).set_index('date')
-jln.index = pd.to_datetime(jln.index).to_period("M").to_timestamp()
+# Obtain Jurado, Ludvigson, & Ng (2015) Monthly Macro, Financial, and Real Uncertainty (1960-2026)
+jln = pd.read_csv("https://kvasilopoulos.github.io/econdata/data/jln2015.csv").set_index('date')
+jln.index = pd.to_datetime(jln.index).to_period('M').to_timestamp()
 jln = jln.loc[start_date:end_date]
 
-macro_df = pd.concat([macro, greai, epu, gz[['gz_spread','ebp']], jln], axis=1)
+# Obtain Adrian, Crump, & Moench (2013) Monthly Term Premiums (1961-2026)
+acm = pd.read_excel(
+    "https://www.newyorkfed.org/medialibrary/media/research/data_indicators/ACMTermPremium.xls",
+    sheet_name="ACM Monthly", usecols=["DATE", "ACMTP10", "ACMRNY10"], index_col="DATE"
+)
+acm.index = pd.to_datetime(acm.index).to_period('M').to_timestamp()
+acm = acm.loc[start_date:end_date]
 
-# Construct log-level transformations for Idea 1 (Nonstationary Levels)
-#macro_df["ip"] = np.log(macro["INDPRO"])
-#macro_df["rpi_t"] = np.log(macro["W875RX1"])
-# macro_df["a_t"] = macro["INDPRO"] / macro["PAYEMS"]
+# Shiller's excess CAPE yield (monthly, 1881-2026) "https://eco3min.fr/dataset/excess-cape-yield.csv"
+
+macro_df = pd.concat([macro, greai, epu, gz[['gz_spread','ebp']], jln, acm], axis=1, sort=True)
+
+# Separetely adding the manually calculated labor productivity and credit spread columns
 macro_df["labor_productivity"] = macro_df["IPMANSICS"] / (macro_df["MANEMP"] * macro_df["AWHMAN"])
 macro_df["credit_spread"] = macro_df["BAA"] - macro_df["AAA"]
-#macro_df["p_t"] = np.log(macro["CPIAUCSL"])
-#macro_df["p_core_t"] = np.log(macro["CPILFESL"])
-#macro_df["p_e_t"] = np.log(macro["PPIENG"])
-#macro_df["oil_t"] = np.log(macro["WTISPLC"])
-#macro_df["i_t"] = macro["FEDFUNDS"]
 
-macro_df.columns = [_.lower() for _ in macro_df.columns]
+# Set the index frequency to month beginning
+macro_df.index = macro_df.index.to_period("M").to_timestamp()
+
+
+
+
+
+
+
+
 
 # ==============================================================================
-# 2. FETCH CLIMATE SERIES (IDEA 1 & IDEA 2)
+# 2. FETCH CLIMATE DATA FROM NOAA AND ACTUARIES CLIMATE INDEX (ACI)
 # ==============================================================================
-# 2A. CONUS Mean (tavg) & Max (tmax) Temperature Anomalies, PDSI, CDD, HDD (nClimGrid)
+
+# PMDI, PHDI, PDSI, ZNDX and the Temperature Anomalies of US. Mean (tavg) & Max (tmax) and Global Land-Ocean & Ocean (nClimGrid)
 ncei_base = "https://www.ncei.noaa.gov/access/monitoring/climate-at-a-glance/national/time-series/110/"
 ncei_params = "/1/0/1900-2026/data.csv"
 
-pmdi_raw = pd.read_csv(f"{ncei_base}pmdi{ncei_params}", comment="#")
-zndx_raw = pd.read_csv(f"{ncei_base}zndx{ncei_params}", comment="#")
-phdi_raw = pd.read_csv(f"{ncei_base}phdi{ncei_params}", comment="#")
+pmdi_raw = pd.read_csv(f"{ncei_base}pmdi{ncei_params}", comment="#", index_col='Date')
+phdi_raw = pd.read_csv(f"{ncei_base}phdi{ncei_params}", comment="#", index_col='Date')
+pdsi_raw = pd.read_csv(f"{ncei_base}pdsi{ncei_params}", comment="#", index_col='Date')
+zndx_raw = pd.read_csv(f"{ncei_base}zndx{ncei_params}", comment="#", index_col='Date')
 
-# 1. Obtain NOAA GML Monthly Deseasonalized Atmospheric CO2 (Mauna Loa, 1958-2026)
-co2 = pd.read_csv("https://gml.noaa.gov/webdata/ccgg/trends/co2/co2_mm_mlo.csv", comment="#")
-co2 = pd.DataFrame(co2["deseasonalized"].values, index=pd.to_datetime(co2[["year", "month"]].assign(day=1)))
-co2.index = co2.index.to_period("M").to_timestamp()
-co2.columns = ["co2"]
+us_tavg = pd.read_csv(
+    f"{ncei_base}tavg{ncei_params}?base_prd=true&begbaseyear=1901&endbaseyear=1980",
+    comment="#", index_col='Date', usecols=["Date", "Departure from Average"]
+)
+us_tmax = pd.read_csv(
+    f"{ncei_base}tmax{ncei_params}?base_prd=true&begbaseyear=1901&endbaseyear=1980",
+    comment="#", index_col='Date', usecols=["Date", "Departure from Average"]
+)
 
-us_tavg = pd.read_csv("https://www.ncei.noaa.gov/access/monitoring/climate-at-a-glance/national/time-series/110/tavg/1/0/1900-2026/data.csv?base_prd=true&begbaseyear=1901&endbaseyear=1980", comment="#")
-us_tavg["date"] = pd.to_datetime(us_tavg["Date"].astype(str), format="%Y%m")
-us_tavg = us_tavg.set_index("date")[["Departure from Average"]].rename(columns={"Departure from Average": "US_TAVG_ANOM"})
-
-us_tmax = pd.read_csv("https://www.ncei.noaa.gov/access/monitoring/climate-at-a-glance/national/time-series/110/tmax/1/0/1900-2026/data.csv?base_prd=true&begbaseyear=1901&endbaseyear=1980", comment="#")
-us_tmax["date"] = pd.to_datetime(us_tmax["Date"].astype(str), format="%Y%m")
-us_tmax = us_tmax.set_index("date")[["Departure from Average"]].rename(columns={"Departure from Average": "US_TMAX_ANOM"})
-
+# The following dataframe combines the US climate data
 climate_df = pd.DataFrame({
-    "PMDI":        pmdi_raw.set_index("Date")["Value"],
-    "PHDI":        phdi_raw.set_index("Date")["Value"],
-    "ZNDX":        zndx_raw.set_index("Date")["Value"]
+    "PMDI":        pmdi_raw["Value"],
+    "PHDI":        phdi_raw["Value"],
+    "PDSI":        pdsi_raw["Value"],
+    "ZNDX":        zndx_raw["Value"],
+    "US_TAVG_ANOM":us_tavg["Departure from Average"],
+    "US_TMAX_ANOM":us_tmax["Departure from Average"]
 })
+# Convert the index to datetime
+climate_df.index = pd.to_datetime(climate_df.index.astype(str), format="%Y%m").to_period("M").to_timestamp()
 
+# Obtain the NOAA Global climate data
+global_land_ocean = pd.read_csv(
+    "https://www.ncei.noaa.gov/data/noaa-global-surface-temperature/v6.1/access/timeseries/aravg.mon.land_ocean.90S.90N.v6.1.0.202610.asc",
+    sep=r"\s+", header=None, usecols=[0, 1, 2], names=["year", "month", "global_land_ocean_anomaly"]
+)
+global_land_ocean = pd.DataFrame(
+    global_land_ocean["global_land_ocean_anomaly"].values,
+    index=pd.to_datetime(global_land_ocean[["year", "month"]].assign(day=1)), columns=["global_land_ocean_anomaly"]
+)
+global_ocean = pd.read_csv(
+    "https://www.ncei.noaa.gov/data/noaa-global-surface-temperature/v6.1/access/timeseries/aravg.mon.ocean.90S.90N.v6.1.0.202610.asc",
+    sep=r"\s+", header=None, usecols=[0, 1, 2], names=["year", "month", "global_ocean_anomaly"]
+)
+global_ocean = pd.DataFrame(
+    global_ocean["global_ocean_anomaly"].values,
+    index=pd.to_datetime(global_ocean[["year", "month"]].assign(day=1)), columns=["global_ocean_anomaly"]
+)
+
+# Obtain NOAA GML Monthly Deseasonalized Atmospheric CO2 (Mauna Loa, 1958-2026)
+co2 = pd.read_csv("https://gml.noaa.gov/webdata/ccgg/trends/co2/co2_mm_mlo.csv", comment="#", usecols=["year", "month", "deseasonalized"])
+co2 = pd.DataFrame(co2["deseasonalized"].values, index=pd.to_datetime(co2[["year", "month"]].assign(day=1)), columns=["co2"])
+
+# Fetch Actuaries Climate Index (ACI) from local Excel file (due to no API access without terms of use agreement)
 aci = pd.read_excel('ACI.xlsx', sheet_name='ACI Combined Monthly')
 aci = pd.DataFrame(aci.iloc[39,2:].values, index=pd.to_datetime({'year': aci.iloc[5,2:], 'month': aci.iloc[6,2:], 'day': 1}), columns=['ACI'])
 
-climate_df.index = pd.to_datetime(climate_df.index.astype(str), format="%Y%m").to_period("M").to_timestamp()
-climate_df = pd.concat([climate_df, us_tavg, us_tmax, co2, aci], axis=1)
+climate_df = pd.concat([climate_df, co2, aci, global_land_ocean, global_ocean], axis=1, sort=True)
 
-climate_df.columns = [_.lower() for _ in climate_df.columns]
+# Set the index frequency to month beginning
+climate_df.index = climate_df.index.to_period("M").to_timestamp()
 
 #pd.concat([macro_df, climate_df], axis=1, sort=True).to_csv("macro_climate_data.csv", index=True)
 #.to_period("M").to_timestamp()
