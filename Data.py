@@ -275,33 +275,62 @@ macro_df.index = macro_df.index.to_period("M").to_timestamp()
 
 # PMDI, PHDI, PDSI, ZNDX and the Temperature Anomalies of US. Mean (tavg) & Max (tmax) and Global Land-Ocean & Ocean (nClimGrid)
 ncei_base = "https://www.ncei.noaa.gov/access/monitoring/climate-at-a-glance/national/time-series/110/"
-ncei_params = "/1/0/1900-2026/data.csv"
+ncei_params = "/1/0/1895-2026/data.csv"
 
-pmdi_raw = pd.read_csv(f"{ncei_base}pmdi{ncei_params}", comment="#", index_col='Date')
-phdi_raw = pd.read_csv(f"{ncei_base}phdi{ncei_params}", comment="#", index_col='Date')
-pdsi_raw = pd.read_csv(f"{ncei_base}pdsi{ncei_params}", comment="#", index_col='Date')
-zndx_raw = pd.read_csv(f"{ncei_base}zndx{ncei_params}", comment="#", index_col='Date')
-
-us_tavg = pd.read_csv(
-    f"{ncei_base}tavg{ncei_params}?base_prd=true&begbaseyear=1901&endbaseyear=1980",
-    comment="#", index_col='Date', usecols=["Date", "Departure from Average"]
-)
-us_tmax = pd.read_csv(
-    f"{ncei_base}tmax{ncei_params}?base_prd=true&begbaseyear=1901&endbaseyear=1980",
-    comment="#", index_col='Date', usecols=["Date", "Departure from Average"]
-)
-
-# The following dataframe combines the US climate data
 climate_df = pd.DataFrame({
-    "PMDI":        pmdi_raw["Value"],
-    "PHDI":        phdi_raw["Value"],
-    "PDSI":        pdsi_raw["Value"],
-    "ZNDX":        zndx_raw["Value"],
-    "US_TAVG_ANOM":us_tavg["Departure from Average"],
-    "US_TMAX_ANOM":us_tmax["Departure from Average"]
+    _ : pd.read_csv(
+        f"{ncei_base}{_}{ncei_params}",
+        comment="#", index_col='Date',
+        na_values=[-99, -99.9, -99.99]
+    )['Value'] for _ in ['pmdi', 'phdi', 'pdsi', 'zndx', 'tavg', 'tmax']
 })
 # Convert the index to datetime
 climate_df.index = pd.to_datetime(climate_df.index.astype(str), format="%Y%m").to_period("M").to_timestamp()
+
+# Obtaining the temperature in Celsius
+anomaly_df = (climate_df[['tavg', 'tmax']] - 32) * (5/9)
+
+# Defining the baseline years for short and long term anomaly calculations
+base_short = anomaly_df.loc['1961' : '1990']
+base_long = anomaly_df.loc['1951' : '1980']
+
+# Generate the temperature anomaly for short and long term and rolling z-score only for short term
+month_mean_short = base_short.groupby(base_short.index.month).mean()
+month_sd_short = base_short.groupby(base_short.index.month).std(ddof=1)
+
+# Map month to month for obtaining the standardized temperature anomaly.
+month_mean_short = month_mean_short.reindex(anomaly_df.index.month).set_index(anomaly_df.index)
+month_sd_short = month_sd_short.reindex(anomaly_df.index.month).set_index(anomaly_df.index)
+temp_anomaly_short = (anomaly_df - month_mean_short)
+temp_anomaly_short_std = (anomaly_df - month_mean_short)/month_sd_short
+
+# Repeat the same for long term
+month_mean_long = base_long.groupby(base_long.index.month).mean()
+month_sd_long = base_long.groupby(base_long.index.month).std(ddof=1)
+
+# Map month to month for obtaining the standardized temperature anomaly.
+month_mean_long = month_mean_long.reindex(anomaly_df.index.month).set_index(anomaly_df.index)
+month_sd_long = month_sd_long.reindex(anomaly_df.index.month).set_index(anomaly_df.index)
+temp_anomaly_long = (anomaly_df - month_mean_long)
+temp_anomaly_long_std = (anomaly_df - month_mean_long)/month_sd_long
+
+
+# Rolling 30 year baseline for short term
+shifted = anomaly_df.groupby(anomaly_df.index.month).shift(1)
+roll_mu = shifted.groupby(anomaly_df.index.month).transform(lambda s: s.rolling(30, min_periods=30).mean())
+roll_sd = shifted.groupby(anomaly_df.index.month).transform(lambda s: s.rolling(30, min_periods=30).std(ddof=1))
+rolling_z30 = (anomaly_df - roll_mu)/roll_sd
+
+# Discard the old anomaly df and update it and rename respectively
+anomaly_df = pd.concat([temp_anomaly_short, temp_anomaly_short_std, temp_anomaly_long, temp_anomaly_long_std, rolling_z30], axis=1, sort=True)
+anomaly_df.columns = [
+    'us_tavg_anomaly_short', 'us_tmax_anomaly_short', 'us_tavg_anomaly_short_std', 'us_tmax_anomaly_short_std',
+    'us_tavg_anomaly_long', 'us_tmax_anomaly_long', 'us_tavg_anomaly_long_std', 'us_tmax_anomaly_long_std',
+    'us_tavg_anomaly_rollingz30', 'us_tmax_anomaly_rollingz30'
+]
+
+# The following dataframe combines the US climate data
+climate_df = pd.concat([climate_df, anomaly_df], axis=1, sort=True)
 
 # Obtain the NOAA Global climate data
 global_land_ocean = pd.read_csv(
