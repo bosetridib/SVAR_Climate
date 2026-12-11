@@ -332,24 +332,6 @@ anomaly_df.columns = [
 # The following dataframe combines the US climate data
 climate_df = pd.concat([climate_df, anomaly_df], axis=1, sort=True)
 
-# Obtain the NOAA Global climate data
-global_land_ocean = pd.read_csv(
-    "https://www.ncei.noaa.gov/data/noaa-global-surface-temperature/v6.1/access/timeseries/aravg.mon.land_ocean.90S.90N.v6.1.0.202610.asc",
-    sep=r"\s+", header=None, usecols=[0, 1, 2], names=["year", "month", "global_land_ocean_anomaly"]
-)
-global_land_ocean = pd.DataFrame(
-    global_land_ocean["global_land_ocean_anomaly"].values,
-    index=pd.to_datetime(global_land_ocean[["year", "month"]].assign(day=1)), columns=["global_land_ocean_anomaly"]
-)
-global_ocean = pd.read_csv(
-    "https://www.ncei.noaa.gov/data/noaa-global-surface-temperature/v6.1/access/timeseries/aravg.mon.ocean.90S.90N.v6.1.0.202610.asc",
-    sep=r"\s+", header=None, usecols=[0, 1, 2], names=["year", "month", "global_ocean_anomaly"]
-)
-global_ocean = pd.DataFrame(
-    global_ocean["global_ocean_anomaly"].values,
-    index=pd.to_datetime(global_ocean[["year", "month"]].assign(day=1)), columns=["global_ocean_anomaly"]
-)
-
 # Obtain NOAA GML Monthly Deseasonalized Atmospheric CO2 (Mauna Loa, 1958-2026)
 co2 = pd.read_csv("https://gml.noaa.gov/webdata/ccgg/trends/co2/co2_mm_mlo.csv", comment="#", usecols=["year", "month", "deseasonalized"])
 co2 = pd.DataFrame(co2["deseasonalized"].values, index=pd.to_datetime(co2[["year", "month"]].assign(day=1)), columns=["co2"])
@@ -371,8 +353,25 @@ aci = pd.concat(
     axis = 1, sort=True
 )
 
-climate_df = pd.concat([climate_df, co2, aci, global_land_ocean, global_ocean], axis=1, sort=True)
+# Obtain the NOAA Global climate data
+global_land_ocean = pd.read_csv(
+    "https://www.ncei.noaa.gov/data/noaa-global-surface-temperature/v6.1/access/timeseries/aravg.mon.land_ocean.90S.90N.v6.1.0.202610.asc",
+    sep=r"\s+", header=None, usecols=[0, 1, 2], names=["year", "month", "global_land_ocean_anomaly"]
+)
+global_land_ocean = pd.DataFrame(
+    global_land_ocean["global_land_ocean_anomaly"].values,
+    index=pd.to_datetime(global_land_ocean[["year", "month"]].assign(day=1)), columns=["global_land_ocean_anomaly"]
+)
+global_ocean = pd.read_csv(
+    "https://www.ncei.noaa.gov/data/noaa-global-surface-temperature/v6.1/access/timeseries/aravg.mon.ocean.90S.90N.v6.1.0.202610.asc",
+    sep=r"\s+", header=None, usecols=[0, 1, 2], names=["year", "month", "global_ocean_anomaly"]
+)
+global_ocean = pd.DataFrame(
+    global_ocean["global_ocean_anomaly"].values,
+    index=pd.to_datetime(global_ocean[["year", "month"]].assign(day=1)), columns=["global_ocean_anomaly"]
+)
 
+climate_df = pd.concat([climate_df, co2, aci, global_land_ocean, global_ocean], axis=1, sort=True)
 # Set the index frequency to month beginning
 climate_df.index = climate_df.index.to_period("M").to_timestamp()
 
