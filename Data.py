@@ -371,7 +371,13 @@ global_ocean = pd.DataFrame(
     index=pd.to_datetime(global_ocean[["year", "month"]].assign(day=1)), columns=["global_ocean_anomaly"]
 )
 
-climate_df = pd.concat([climate_df, co2, aci, global_land_ocean, global_ocean], axis=1, sort=True)
+nasa_global_temp_anomaly = pd.read_csv(
+    "https://data.giss.nasa.gov/gistemp/tabledata_v4/GLB.Ts+dSST.csv",
+    skiprows=1, index_col=0, na_values=['***', '****'], usecols=range(12+1)
+).stack().rename('nasa_global_temp_anomaly')
+nasa_global_temp_anomaly.index = pd.to_datetime([f"{y}-{m}-01" for y, m in nasa_global_temp_anomaly.index])
+
+climate_df = pd.concat([climate_df, co2, aci, global_land_ocean, global_ocean, nasa_global_temp_anomaly], axis=1, sort=True)
 # Set the index frequency to month beginning
 climate_df.index = climate_df.index.to_period("M").to_timestamp()
 
