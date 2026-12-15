@@ -1,12 +1,12 @@
 # Byte-compiled / optimized / DLL files
-__pycache__/
+*__pycache__/
 *.py[codz]
 *$py.class
 
 # C extensions
 *.so
 
-LIN/
+# LIN/
 # Distribution / packaging
 .Python
 build/
