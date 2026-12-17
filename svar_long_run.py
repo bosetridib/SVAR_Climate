@@ -602,47 +602,48 @@ import copy, math, zlib, pickle, warnings
 warnings.filterwarnings('ignore')
 import numpy as np
 import pandas as pd
+import matplotlib.pyplot as plt
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from scipy.stats import chi2
 from statsmodels.tsa.stattools import adfuller, kpss
 
-# 1. Load Step-1 levels (no KNV macro control needed once non-stationary th2 is dropped)
+# 1. Load Step-1 levels
 with open('idea2_step1.pkl', 'rb') as f:
     v1 = pickle.load(f)
 
 yl_lvl, cols = v1['yl_lvl'], v1['lr_cols']
-d, r, P_lag = len(cols), 3, 2  # r=3 stationary physical equilibria -> q=5 permanent trends
-N = len(yl_lvl)
-
-Z_np = yl_lvl.to_numpy(float)
+d, r, P_lag = len(cols), 3, 2
+macro_cols = cols[4:]
+Z_np = yl_lvl[cols].to_numpy(float)
 dZ_np = np.vstack([np.zeros((1, d)), np.diff(Z_np, axis=0)])
-pos = np.arange(P_lag + 1, N)
+pos = np.arange(P_lag + 1, len(Z_np))
 idx_eff = yl_lvl.index[pos]
 T_eff = len(pos)
 
-# Structural CRSC & Physical Block-Exogeneity Masks
+# 2. Structural CRSC + Radiative-Forcing Exclusion Masks
 order = [0, 1, 3, 2, 4, 5, 7, 6]
 pos_ord = {node: k for k, node in enumerate(order)}
+
 M_B0 = np.zeros((d, d), dtype=float)
 for i in range(d):
     for j in range(d):
         if i != j and pos_ord[i] < pos_ord[j]:
             M_B0[j, i] = 1.0
+M_B0[1:, 0] = 0.0  # Radiative-forcing exclusion: CO2 transmits strictly via th1_EB -> global_T
 
 M_alpha = np.zeros((d, r), dtype=float)
-M_alpha[1, 0] = 1.0     # global_T -> energy balance only (co2 stays pure permanent trend)
-M_alpha[2:4, :] = 1.0   # local climate -> EB + local heat/drought equilibria
-M_alpha[4:, :] = 1.0    # macro-bond -> all 3 stationary physical equilibria
+M_alpha[1, 0] = 1.0  # global_T -> th1_EB
+M_alpha[2, 1] = 1.0  # us_tavg  -> th2_usT
+M_alpha[3, 2] = 1.0  # pdsi     -> th3_pdsi (diagonal physical EC -> clean mean-reversion)
+M_alpha[4:, :] = 1.0 # macro-bond -> all 3 stationary physical equilibria
 
 M_gam = np.ones((d, P_lag * d), dtype=float)
 for l in range(P_lag):
+    M_gam[1:, l * d + 0] = 0.0               # no direct short-lag CO2 into global_T, local, or macro
     M_gam[:2, l * d + 2 : (l + 1) * d] = 0.0
     M_gam[2:4, l * d + 4 : (l + 1) * d] = 0.0
-
-M_eta = np.ones((d, 3), dtype=float)
-M_eta[0, :] = 0.0  # co2 homoskedastic
 
 def build_dataset(tr_idx):
     dz_sd = dZ_np[pos[tr_idx]].std(axis=0) + 1e-8
@@ -653,14 +654,13 @@ def build_dataset(tr_idx):
     Zs = (Z_lag1 - z_mu) / z_sd
     Tg = Z_lag1[:, 1]
 
-    # Exact OLS initialization on tr_idx
     b1 = np.linalg.lstsq(np.column_stack([np.ones(len(tr_idx)), Zs[tr_idx, 0]]), Zs[tr_idx, 1], rcond=None)[0]
     b2 = np.linalg.lstsq(np.column_stack([np.ones(len(tr_idx)), Zs[tr_idx, 1]]), Zs[tr_idx, 2], rcond=None)[0]
-    b3 = np.linalg.lstsq(np.column_stack([np.ones(len(tr_idx)), Zs[tr_idx, 1]]), Zs[tr_idx, 3], rcond=None)[0]
+    b3_0 = np.array([float(Zs[tr_idx, 3].mean())], dtype=float)  # strictly I(0) pdsi baseline
     th_tr = np.column_stack([
         Zs[tr_idx, 1] - (b1[0] + b1[1] * Zs[tr_idx, 0]),
         Zs[tr_idx, 2] - (b2[0] + b2[1] * Zs[tr_idx, 1]),
-        Zs[tr_idx, 3] - (b3[0] + b3[1] * Zs[tr_idx, 1]),
+        Zs[tr_idx, 3] - b3_0[0],
     ])
     c0, B0, a0, G0, s0 = np.zeros(d), np.zeros((d, d)), np.zeros((d, r)), np.zeros((d, P_lag * d)), np.zeros(d)
     for j in range(d):
@@ -675,73 +675,78 @@ def build_dataset(tr_idx):
         s0[j] = np.log(max((Y[tr_idx, j] - Xj @ coef).std(), 1e-3))
 
     tens = [torch.tensor(a, dtype=torch.float32) for a in (Y, Ylag, Zs, Tg)]
-    init_d = dict(b1=b1, b2=b2, b3=b3, c=c0, B0=B0, alpha=a0, Gamma=G0, const_s=s0)
-    return tens, init_d, dz_sd, z_mu, z_sd
+    init_d = dict(b1=b1, b2=b2, b3_0=b3_0, c=c0, B0=B0, alpha=a0, Gamma=G0, const_s=s0)
+    return tens, init_d, dz_sd, z_mu, z_sd, Z_lag1, Ylag
 
-# 2. Strictly Nested CRSC Nonlinear VECM (M1 subset M2 subset M3)
-class CRSCVecmV2(nn.Module):
-    def __init__(self, init_d, use_softplus=False, use_exp_vol=False, T_star_init=0.20):
+# 3. Clean Strictly Nested CRSC Nonlinear VECM (M1 subset M2)
+class CRSCVecmClean(nn.Module):
+    def __init__(self, init_d, use_softplus=False, T_star_init=0.22):
         super().__init__()
-        self.use_softplus, self.use_exp_vol = use_softplus, use_exp_vol
-        for nm, arr in (('M_B0', M_B0), ('M_alpha', M_alpha), ('M_gam', M_gam), ('M_eta', M_eta)):
+        self.use_softplus = use_softplus
+        for nm, arr in (('M_B0', M_B0), ('M_alpha', M_alpha), ('M_gam', M_gam)):
             self.register_buffer(nm, torch.tensor(arr, dtype=torch.float32))
-
-        for nm in ('b1', 'b2', 'b3', 'c', 'B0', 'alpha', 'Gamma', 'const_s'):
+        for nm in ('b1', 'b2', 'b3_0', 'c', 'B0', 'alpha', 'Gamma', 'const_s'):
             setattr(self, nm, nn.Parameter(torch.tensor(init_d[nm], dtype=torch.float32)))
         self.raw_df = nn.Parameter(torch.full((d,), 5.5))
 
         if use_softplus:
             p0 = float(np.clip((T_star_init + 0.05) / 0.45, 0.05, 0.95))
             self.raw_Tstar = nn.Parameter(torch.tensor(math.log(p0 / (1.0 - p0))))
-            self.raw_kappa = nn.Parameter(torch.tensor(-0.34))  # init kappa ~ 8
-            self.gamma = nn.Parameter(torch.zeros(r))           # softplus curvature on [EB, usT, pdsi]
-            self.phi_warm = nn.Parameter(torch.zeros(4, 2))     # warm-gated [usT, pdsi] -> 4 macro (exact CRSC)
+            self.raw_kappa = nn.Parameter(torch.tensor(-0.34))
+            self.raw_gamma = nn.Parameter(torch.zeros(r))
+            self.phi_warm  = nn.Parameter(torch.zeros(4, 3))  # warm-gated [d_globT, d_usT, d_pdsi] -> 4 macro
         else:
-            self.raw_Tstar = self.raw_kappa = self.gamma = self.phi_warm = None
-
-        self.eta = nn.Parameter(torch.zeros(d, 3)) if use_exp_vol else None
+            self.raw_Tstar = self.raw_kappa = self.raw_gamma = self.phi_warm = None
 
     def df(self): return 2.5 + F.softplus(self.raw_df)
-    def T_star(self): return (-0.05 + 0.45 * torch.sigmoid(self.raw_Tstar)) if self.use_softplus else torch.tensor(0.20)
+    def T_star(self): return (-0.05 + 0.45 * torch.sigmoid(self.raw_Tstar)) if self.use_softplus else torch.tensor(0.22)
     def kappa(self): return (3.0 + 12.0 * torch.sigmoid(self.raw_kappa)) if self.use_softplus else torch.tensor(8.0)
+
+    def gamma(self):
+        if not self.use_softplus:
+            return torch.zeros(r, device=self.b1.device)
+        # Bounded curvature keeps d(th1)/d(Zs1) > 0.55 always (no tail blow-up or nonstationarity)
+        return torch.stack([
+            1.2 * torch.tanh(self.raw_gamma[0]),
+            1.5 * torch.tanh(self.raw_gamma[1]),
+            1.5 * torch.tanh(self.raw_gamma[2]),
+        ])
 
     def equilibria(self, Zs, Tg):
         sp_w = F.softplus(self.kappa() * (Tg - self.T_star())) / self.kappa() if self.use_softplus else torch.zeros_like(Tg)
-        g1, g2, g3 = (self.gamma[0], self.gamma[1], self.gamma[2]) if self.use_softplus else (0.0, 0.0, 0.0)
-        th1 = Zs[:, 1] - (self.b1[0] + self.b1[1] * Zs[:, 0]) + g1 * sp_w
-        th2 = Zs[:, 2] - (self.b2[0] + self.b2[1] * Zs[:, 1]) + g2 * sp_w
-        th3 = Zs[:, 3] - (self.b3[0] + self.b3[1] * Zs[:, 1]) + g3 * sp_w
+        g = self.gamma()
+        th1 = Zs[:, 1] - (self.b1[0] + self.b1[1] * Zs[:, 0]) + g[0] * sp_w
+        th2 = Zs[:, 2] - (self.b2[0] + self.b2[1] * Zs[:, 1]) + g[1] * sp_w
+        th3 = Zs[:, 3] - self.b3_0[0] + g[2] * sp_w
         return torch.stack([th1, th2, th3], dim=1), sp_w
 
-    def inverse(self, Y, Ylag, Zs, Tg):
+    def inverse(self, Y, Ylag, Zs, Tg, detach_eq=False):
         th, sp_w = self.equilibria(Zs, Tg)
+        if detach_eq:
+            th, sp_w = th.detach(), sp_w.detach()
         mu = (self.c.unsqueeze(0) + Y @ (self.B0 * self.M_B0).T
               + th @ (self.alpha * self.M_alpha).T + Ylag @ (self.Gamma * self.M_gam).T)
         if self.use_softplus:
-            # Strictly upstream local climate changes (cols 2, 3) into macro (cols 4..7) -> preserves triangularity
-            add_m = sp_w.unsqueeze(1) * (Y[:, [2, 3]] @ self.phi_warm.T)
+            add_m = sp_w.unsqueeze(1) * (Y[:, [1, 2, 3]] @ self.phi_warm.T)
             mu = torch.cat([mu[:, :4], mu[:, 4:] + add_m], dim=1)
-        if self.use_exp_vol:
-            phys_stress = torch.sqrt(th[:, 1] ** 2 + th[:, 2] ** 2 + 0.05) - 1.2
-            vol_x = torch.stack([Zs[:, 1], sp_w / 0.20, phys_stress], dim=1)
-            ds = vol_x @ (self.eta * self.M_eta).T
-            s = (self.const_s.unsqueeze(0) + 1.5 * torch.tanh(ds / 1.5)).clamp(-3.0, 2.0)
-        else:
-            s = self.const_s.unsqueeze(0).expand(Y.size(0), -1)
+        s = self.const_s.unsqueeze(0).expand(Y.size(0), -1)
         return (Y - mu) * torch.exp(-s), s, th
 
-    def nll(self, Y, Ylag, Zs, Tg, macro_only=False):
-        eps, log_s, _ = self.inverse(Y, Ylag, Zs, Tg)
+    def nll(self, Y, Ylag, Zs, Tg, block='all', detach_eq=False):
+        eps, log_s, _ = self.inverse(Y, Ylag, Zs, Tg, detach_eq=detach_eq)
         nu = self.df().unsqueeze(0)
         nll_j = (torch.lgamma(0.5 * nu) - torch.lgamma(0.5 * (nu + 1.0)) + 0.5 * torch.log(nu * np.pi)
                  + 0.5 * (nu + 1.0) * torch.log1p((eps ** 2) / nu) + log_s)
-        return nll_j[:, 4:].sum(1).mean() if macro_only else nll_j.sum(1).mean()
+        if block == 'phys': return nll_j[:, :4].sum(1).mean()
+        if block == 'mac':  return nll_j[:, 4:].sum(1).mean()
+        return nll_j.sum(1).mean()
 
-def train_mle(tens, tr_idx, init_d, init_from=None, wd=0.0, stages=((500, 4e-3), (500, 1e-3)),
-              seed=42, **kwargs):
+def train_two_stage(tens, tr_idx, init_d, init_from=None, wd_nl=0.0,
+                    st_a=((350, 4e-3), (300, 1e-3)), st_b=((350, 4e-3), (300, 1e-3)),
+                    seed=42, **kwargs):
     torch.manual_seed(seed)
     tr = [x[tr_idx] for x in tens]
-    net = CRSCVecmV2(init_d, **kwargs)
+    net = CRSCVecmClean(init_d, **kwargs)
     if init_from is not None:
         sd = net.state_dict()
         for k, val in init_from.state_dict().items():
@@ -749,415 +754,246 @@ def train_mle(tens, tr_idx, init_d, init_from=None, wd=0.0, stages=((500, 4e-3),
                 sd[k] = val.clone()
         net.load_state_dict(sd)
 
-    decay = [p for nm, p in net.named_parameters() if nm in ('gamma', 'phi_warm', 'eta')]
-    no_decay = [p for nm, p in net.named_parameters() if nm not in ('gamma', 'phi_warm', 'eta')]
-    best_loss, best_state = np.inf, copy.deepcopy(net.state_dict())
-    for n_ep, lr in stages:
-        opt = torch.optim.AdamW([{'params': decay, 'weight_decay': wd},
-                                 {'params': no_decay, 'weight_decay': 0.0}], lr=lr)
+    # Stage A: Physical block (j=0..3) & equilibria ONLY (macro cannot corrupt physical stationarity)
+    p_a = [{'params': [net.b1, net.b2, net.b3_0, net.c, net.B0, net.alpha, net.Gamma, net.const_s, net.raw_df], 'weight_decay': 0.0}]
+    if net.use_softplus:
+        p_a.append({'params': [net.raw_Tstar, net.raw_kappa], 'weight_decay': 0.0})
+        p_a.append({'params': [net.raw_gamma], 'weight_decay': wd_nl})
+    best_a, best_sd_a = np.inf, copy.deepcopy(net.state_dict())
+    for n_ep, lr in st_a:
+        opt = torch.optim.AdamW(p_a, lr=lr)
         for _ in range(n_ep):
             net.train(); opt.zero_grad()
-            loss = net.nll(*tr)
+            loss = net.nll(*tr, block='phys')
+            loss.backward(); torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0); opt.step()
+            with torch.no_grad():
+                net.alpha.data[1, 0].clamp_(max=-0.05)
+                net.alpha.data[2, 1].clamp_(max=-0.05)
+                net.alpha.data[3, 2].clamp_(max=-0.05)
+            lv = float(loss.item())
+            if lv < best_a:
+                best_a, best_sd_a = lv, copy.deepcopy(net.state_dict())
+    net.load_state_dict(best_sd_a)
+
+    # Stage B: Macro-bond block (j=4..7) with physical equilibria frozen (detach_eq=True)
+    p_b = [{'params': [net.c, net.B0, net.alpha, net.Gamma, net.const_s, net.raw_df], 'weight_decay': 0.0}]
+    if net.use_softplus:
+        p_b.append({'params': [net.phi_warm], 'weight_decay': wd_nl})
+    best_b, best_sd_b = np.inf, copy.deepcopy(net.state_dict())
+    for n_ep, lr in st_b:
+        opt = torch.optim.AdamW(p_b, lr=lr)
+        for _ in range(n_ep):
+            net.train(); opt.zero_grad()
+            loss = net.nll(*tr, block='mac', detach_eq=True)
             loss.backward(); torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0); opt.step()
             lv = float(loss.item())
-            if lv < best_loss:
-                best_loss, best_state = lv, copy.deepcopy(net.state_dict())
-    net.load_state_dict(best_state); net.eval()
-    return net, best_loss
+            if lv < best_b:
+                best_b, best_sd_b = lv, copy.deepcopy(net.state_dict())
+    net.load_state_dict(best_sd_b); net.eval()
+    return net
 
-def fit_nested_trio(tens, tr_idx, init_d, wd=0.0, fast=False):
-    st1 = ((400, 4e-3), (350, 1e-3)) if fast else ((700, 5e-3), (700, 1e-3))
-    st2 = ((350, 3e-3), (300, 8e-4)) if fast else ((600, 3e-3), (600, 8e-4))
-    m1, _ = train_mle(tens, tr_idx, init_d, wd=wd, stages=st1, use_softplus=False, use_exp_vol=False)
+def fit_pair(tens, tr_idx, init_d, wd_nl=0.0, fast=False):
+    st1 = ((300, 4e-3), (250, 1e-3)) if fast else ((500, 5e-3), (450, 1e-3))
+    st2 = ((250, 3e-3), (200, 8e-4)) if fast else ((450, 3e-3), (400, 8e-4))
+    m1 = train_two_stage(tens, tr_idx, init_d, wd_nl=0.0, st_a=st1, st_b=st1, use_softplus=False)
 
-    # Profile scan over T_star_init so M2 never gets stuck in a local plateau
-    grid_T = (0.05, 0.20, 0.30) if fast else (0.00, 0.10, 0.18, 0.25, 0.32)
-    best_m2, best_l2 = None, np.inf
+    # Profile scan over warm-side T_star_init on physical block
+    grid_T = (0.08, 0.22) if fast else (0.00, 0.12, 0.20, 0.28)
+    tr = [x[tr_idx] for x in tens]
+    best_c, best_lp = None, np.inf
     for t0 in grid_T:
-        cand, lc = train_mle(tens, tr_idx, init_d, init_from=m1, wd=wd,
-                             stages=((250, 3e-3),), use_softplus=True, use_exp_vol=False, T_star_init=t0)
-        if lc < best_l2:
-            best_l2, best_m2 = lc, cand
-    m2, _ = train_mle(tens, tr_idx, init_d, init_from=best_m2, wd=wd,
-                      stages=st2, use_softplus=True, use_exp_vol=False)
-    m3, _ = train_mle(tens, tr_idx, init_d, init_from=m2, wd=wd,
-                      stages=st2, use_softplus=True, use_exp_vol=True)
-    return {'M1_LinVECM': m1, 'M2_DGP2A_Softplus': m2, 'M3_DGP2B_ExpVol': m3}
+        cand = train_two_stage(tens, tr_idx, init_d, init_from=m1, wd_nl=wd_nl,
+                               st_a=((180, 3e-3),), st_b=((1, 1e-5),), use_softplus=True, T_star_init=t0)
+        with torch.no_grad():
+            lp = cand.nll(*tr, block='phys').item()
+        if lp < best_lp:
+            best_lp, best_c = lp, cand
+    m2 = train_two_stage(tens, tr_idx, init_d, init_from=best_c, wd_nl=wd_nl, st_a=st2, st_b=st2, use_softplus=True)
+    return {'M1_LinVECM': m1, 'M2_DGP2A_Clean': m2}
 
-# 3. Full-Sample Unpenalized MLE (Exact Nested LR Tests & BIC)
+# 4. Full-Sample Two-Stage MLE + 5-Fold Embargoed Block-CV
 all_idx = np.arange(T_eff)
-tens_full, init_full, dz_sd, z_mu, z_sd = build_dataset(all_idx)
-models = fit_nested_trio(tens_full, all_idx, init_full, wd=0.0, fast=False)
+tens_full, init_full, dz_sd, z_mu, z_sd, Z_lag1, Ylag_np = build_dataset(all_idx)
+models = fit_pair(tens_full, all_idx, init_full, wd_nl=0.0, fast=False)
+m1, m2 = models['M1_LinVECM'], models['M2_DGP2A_Clean']
 
-k_m1 = 6 + d + int(M_B0.sum()) + int(M_alpha.sum()) + int(M_gam.sum()) + 2 * d
-k_map = {'M1_LinVECM': k_m1, 'M2_DGP2A_Softplus': k_m1 + 13, 'M3_DGP2B_ExpVol': k_m1 + 34}
-jac_tot, jac_mac = float(np.sum(np.log(dz_sd))), float(np.sum(np.log(dz_sd[4:])))
+k_m1 = 5 + d + int(M_B0.sum()) + int(M_alpha.sum()) + int(M_gam.sum()) + 2 * d
+k_map = {'M1_LinVECM': k_m1, 'M2_DGP2A_Clean': k_m1 + 17}
+jac_p, jac_m = float(np.sum(np.log(dz_sd[:4]))), float(np.sum(np.log(dz_sd[4:])))
 
-# 4. 5-Fold Embargoed Alternating Block-CV (15 blocks mod 5, 3-month embargo -> warm obs in EVERY train fold)
 blk_id = np.floor(np.linspace(0, 15 - 1e-9, T_eff)).astype(int)
-cv_tot = {nm: [] for nm in k_map}
-cv_mac = {nm: [] for nm in k_map}
+cv_tot, cv_mac = {'M1_LinVECM': [], 'M2_DGP2A_Clean': []}, {'M1_LinVECM': [], 'M2_DGP2A_Clean': []}
 for f in range(5):
     va_m = (blk_id % 5) == f
     emb = va_m.copy()
     for sh in range(1, P_lag + 2):
-        emb[sh:] |= va_m[:-sh]
-        emb[:-sh] |= va_m[sh:]
+        emb[sh:] |= va_m[:-sh]; emb[:-sh] |= va_m[sh:]
     tr_i, va_i = np.where(~emb)[0], np.where(va_m)[0]
-    t_f, init_f, sd_f, _, _ = build_dataset(tr_i)
-    jt_f, jm_f = float(np.sum(np.log(sd_f))), float(np.sum(np.log(sd_f[4:])))
+    t_f, init_f, sd_f, *_ = build_dataset(tr_i)
+    jp_f, jm_f = float(np.sum(np.log(sd_f[:4]))), float(np.sum(np.log(sd_f[4:])))
     va_t = [x[va_i] for x in t_f]
-    m_fold = fit_nested_trio(t_f, tr_i, init_f, wd=2e-2, fast=True)
+    mf = fit_pair(t_f, tr_i, init_f, wd_nl=2e-2, fast=True)
     with torch.no_grad():
-        for nm, mod in m_fold.items():
-            cv_tot[nm].append(mod.nll(*va_t, macro_only=False).item() + jt_f)
-            cv_mac[nm].append(mod.nll(*va_t, macro_only=True).item() + jm_f)
+        for nm, mod in mf.items():
+            cv_tot[nm].append(mod.nll(*va_t, block='all').item() + jp_f + jm_f)
+            cv_mac[nm].append(mod.nll(*va_t, block='mac').item() + jm_f)
 
-# Compile Model Comparison, LR Tests & BIC (all NLLs in natural-unit density scale)
 rows, lls = [], {}
 with torch.no_grad():
     for nm, mod in models.items():
-        nll_t = mod.nll(*tens_full, macro_only=False).item() + jac_tot
-        nll_m = mod.nll(*tens_full, macro_only=True).item() + jac_mac
-        ll = -T_eff * nll_t
-        lls[nm] = ll
+        ll_p = -T_eff * (mod.nll(*tens_full, block='phys').item() + jac_p)
+        ll_m = -T_eff * (mod.nll(*tens_full, block='mac').item() + jac_m)
+        ll_t = ll_p + ll_m
+        lls[nm] = (ll_p, ll_m, ll_t)
         rows.append({
-            'Model': nm, 'Params': k_map[nm], 'LogLik': round(ll, 1),
-            'BIC': round(-2.0 * ll + k_map[nm] * math.log(T_eff), 1),
+            'Model': nm, 'Params': k_map[nm], 'LogLik_Phys': round(ll_p, 1),
+            'LogLik_Mac': round(ll_m, 1), 'LogLik_Tot': round(ll_t, 1),
+            'BIC': round(-2.0 * ll_t + k_map[nm] * math.log(T_eff), 1),
             'CV_Total_NLL': round(float(np.mean(cv_tot[nm])), 4),
             'CV_Macro_NLL': round(float(np.mean(cv_mac[nm])), 4),
         })
-cmp_df = pd.DataFrame(rows).set_index('Model')
-print("=== 1. Nested CRSC VECM Comparison (r=3, Exact MLE + 5-Fold Embargoed Block-CV) ===\n", cmp_df)
+print("=== 1. Clean Two-Stage CRSC Comparison (r=3, Physical-First MLE + 5-Fold Block-CV) ===")
+print(pd.DataFrame(rows).set_index('Model').to_string())
+for lbl, idx_l, df_l in (('Physical (gamma, T*, k)', 0, 5), ('Macro (phi_warm)', 1, 12), ('Joint Total', 2, 17)):
+    st = max(2.0 * (lls['M2_DGP2A_Clean'][idx_l] - lls['M1_LinVECM'][idx_l]), 0.0)
+    print(f"  LR Test {lbl}: stat = {st:.2f} (df={df_l}), p = {chi2.sf(st, df_l):.4g}")
 
-for a, b in (('M1_LinVECM', 'M2_DGP2A_Softplus'), ('M2_DGP2A_Softplus', 'M3_DGP2B_ExpVol'), ('M1_LinVECM', 'M3_DGP2B_ExpVol')):
-    lr_stat = max(2.0 * (lls[b] - lls[a]), 0.0)
-    df_lr = k_map[b] - k_map[a]
-    print(f"  LR Test {b} vs {a}: stat = {lr_stat:.2f} (df={df_lr}), p = {chi2.sf(lr_stat, df_lr):.4g}")
-
-# 5. Inspect Nonlinear Curvatures, Speed of Adjustment, Warm Propagation & Volatility Loadings
-m2, m3 = models['M2_DGP2A_Softplus'], models['M3_DGP2B_ExpVol']
-T_star_hat = float(m3.T_star().item())
-print(f"\n=== 2. Nonlinear Parameters & Volatility Amplification (M3_DGP2B) ===")
-print(f"T_star = {T_star_hat:.3f} C (warm_n = {int((Z_np[pos - 1, 1] > T_star_hat).sum())}/{T_eff}) | kappa = {m3.kappa().item():.2f}")
-print("Softplus curvatures gamma [th1_EB, th2_usT, th3_pdsi]:", np.round(m3.gamma.detach().numpy(), 4))
-print("Student-t dfs (macro):", pd.Series(m3.df().detach().numpy()[4:], index=cols[4:]).round(2).to_dict())
-
-alpha_df = pd.DataFrame((m3.alpha * m3.M_alpha).detach().numpy(), index=cols,
-                        columns=['th1_EB', 'th2_usT', 'th3_pdsi']).round(4)
-phi_df = pd.DataFrame(m3.phi_warm.detach().numpy(), index=cols[4:],
-                      columns=['sp*d_usT', 'sp*d_pdsi']).round(4)
-print("\nSpeed of Adjustment alpha (std dZ units):\n", alpha_df)
-print("\nWarm-Gated Short-Run Local-Climate -> Macro Slopes (phi_warm):\n", phi_df)
-
+# 5. Audit M2 Parameters, Equilibria Stationarity & Complexity
 with torch.no_grad():
-    eps_all, log_s_all, th_all = m3.inverse(*tens_full)
-    scale_df = pd.DataFrame(torch.exp(log_s_all).numpy(), index=idx_eff, columns=cols)
-    eta_df = pd.DataFrame((m3.eta * m3.M_eta).detach().numpy(), index=cols,
-                          columns=['eta_Tglob', 'eta_WarmConvex', 'eta_PhysStress']).round(4)
-    Tg_eff = Z_np[pos - 1, 1]
-    eta_df['Warm_vs_Cool_%'] = ((scale_df.loc[Tg_eff > T_star_hat].mean()
-                                 / scale_df.loc[Tg_eff <= T_star_hat].mean() - 1.0) * 100.0).round(1)
-print("\nDGP 2B Multiplicative Volatility Loadings & Warm-vs-Cool Scale Shift:\n", eta_df)
+    eps_m1 = m1.inverse(*tens_full)[0].numpy()
+    eps_m2_t, _, th_m2_t = m2.inverse(*tens_full)
+    eps_m2, th_m2 = eps_m2_t.numpy(), th_m2_t.numpy()
 
-# 6. Hamzi et al. (2026) Stationarity-First & Complexity Audit
-def lz(s):
-    b = np.asarray(s, np.float32).tobytes()
-    return len(zlib.compress(b)) / len(b)
 def spec_ent(s):
     P = np.abs(np.fft.rfft(np.asarray(s, float) - np.mean(s)))[1:] ** 2
     p = P[P > 0] / P.sum()
     return float(-np.sum(p * np.log(p)) / np.log(len(P)))
-def perm_ent(s, m=3):
-    pats = np.argsort(np.lib.stride_tricks.sliding_window_view(np.asarray(s, float), m), axis=1)
-    _, cnt = np.unique(pats, axis=0, return_counts=True)
-    p = cnt / cnt.sum()
-    return float(-np.sum(p * np.log(p)) / math.log(math.factorial(m)))
 def dim_h(s):
     x = np.asarray(s, float)
-    h = np.clip(0.5 * np.log2((np.mean((x[2:] - x[:-2]) ** 2) + 1e-12) / (np.mean(np.diff(x) ** 2) + 1e-12)), 0.01, 0.99)
-    return float(2.0 - h)
+    return float(2.0 - np.clip(0.5 * np.log2((np.mean((x[2:] - x[:-2]) ** 2) + 1e-12) / (np.mean(np.diff(x) ** 2) + 1e-12)), 0.01, 0.99))
 
-def audit_block(df):
-    return pd.DataFrame({
-        'ADF_p':   df.apply(lambda s: adfuller(s, regression='c', autolag='AIC')[1]),
-        'KPSS_p':  df.apply(lambda s: kpss(s, regression='c', nlags='auto')[1]),
-        'LZ_f32':  df.apply(lz),
-        'SpecEnt': df.apply(spec_ent),
-        'PermEnt': df.apply(perm_ent),
-        'Dim_H':   df.apply(dim_h),
-    }).round(4)
-
-th_df = pd.DataFrame(th_all.numpy(), index=idx_eff, columns=['th1_EB', 'th2_usT', 'th3_pdsi'])
-eps_df = pd.DataFrame(eps_all.numpy(), index=idx_eff, columns=cols)
-print("\n=== 3A. Equilibrium Errors (r=3) Stationarity & Complexity Audit ===\n", audit_block(th_df))
-print("\n=== 3B. Structural Innovations (eps_t) Stationarity & Complexity Audit ===\n", audit_block(eps_df))
-
-# 7. Save for Step 6 (Permanent vs. Transitory Nonlinear IRFs)
-torch.save({
-    'states': {k: m.state_dict() for k, m in models.items()},
-    'init_dict': init_full, 'order': order, 'cols': cols, 'P_lag': P_lag, 'r': r,
-    'M_B0': M_B0, 'M_alpha': M_alpha, 'M_gam': M_gam, 'M_eta': M_eta,
-    'dz_sd': dz_sd, 'z_mu': z_mu, 'z_sd': z_sd, 'T_star_hat': T_star_hat,
-    'cmp_df': cmp_df, 'alpha_df': alpha_df, 'phi_df': phi_df, 'eta_df': eta_df,
-}, 'idea2_step5_v2.pt')
-print("\nSaved idea2_step5_v2.pt")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-import copy, math, pickle, warnings
-warnings.filterwarnings('ignore')
-import numpy as np
-import pandas as pd
-import matplotlib.pyplot as plt
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
-from statsmodels.tsa.stattools import adfuller, kpss
-
-# 1. Load Step-1 levels & Step-5 fitted models
-with open('idea2_step1.pkl', 'rb') as f:
-    yl_lvl = pickle.load(f)['yl_lvl']
-ckpt = torch.load('idea2_step5_v2.pt', weights_only=False)
-
-cols, order, P_lag, r = ckpt['cols'], ckpt['order'], ckpt['P_lag'], ckpt['r']
-M_B0, M_alpha, M_gam, M_eta = ckpt['M_B0'], ckpt['M_alpha'], ckpt['M_gam'], ckpt['M_eta']
-dz_sd, z_mu, z_sd, init_d = ckpt['dz_sd'], ckpt['z_mu'], ckpt['z_sd'], ckpt['init_dict']
-d, macro_cols = len(cols), cols[4:]
-
-Z_np = yl_lvl[cols].to_numpy(float)
-dZ_np = np.vstack([np.zeros((1, d)), np.diff(Z_np, axis=0)])
-pos = np.arange(P_lag + 1, len(Z_np))
-T_eff = len(pos)
-
-Y_np = dZ_np[pos] / dz_sd
-Ylag_np = np.hstack([dZ_np[pos - l] / dz_sd for l in range(1, P_lag + 1)])
-Z_lag1 = Z_np[pos - 1]
-Zs_np = (Z_lag1 - z_mu) / z_sd
+T_star_m2 = float(m2.T_star().item())
 Tg_np = Z_lag1[:, 1]
-tens = [torch.tensor(a, dtype=torch.float32) for a in (Y_np, Ylag_np, Zs_np, Tg_np)]
+eq_rows = []
+for k, nm in enumerate(('th1_EB', 'th2_usT', 'th3_pdsi')):
+    s = th_m2[:, k]
+    eq_rows.append({
+        'Eq': nm, 'ADF_p': round(adfuller(s, regression='c', autolag='AIC')[1], 4),
+        'KPSS_p': round(kpss(s, regression='c', nlags='auto')[1], 4),
+        'SpecEnt': round(spec_ent(s), 4), 'Dim_H': round(dim_h(s), 4),
+    })
+print(f"\n=== 2. Clean M2 Parameters & Equilibrium Audit ===")
+print(f"T_star = {T_star_m2:.3f} C (warm_n={int((Tg_np > T_star_m2).sum())}/{T_eff}) | kappa = {m2.kappa().item():.2f} | gamma = {np.round(m2.gamma().detach().numpy(), 3)}")
+print("Own physical mean-reversion alphas [global_T, us_tavg, pdsi]:",
+      np.round([m2.alpha[1, 0].item(), m2.alpha[2, 1].item(), m2.alpha[3, 2].item()], 3))
+print(pd.DataFrame(eq_rows).set_index('Eq'))
+print("\nWarm-Gated Short-Run Climate -> Macro Slopes (phi_warm):")
+print(pd.DataFrame(m2.phi_warm.detach().numpy(), index=macro_cols, columns=['sp*d_globT', 'sp*d_usT', 'sp*d_pdsi']).round(4))
 
-class CRSCVecmV2(nn.Module):
-    def __init__(self, init_dict, use_softplus=False, use_exp_vol=False, T_star_init=0.20):
-        super().__init__()
-        self.use_softplus, self.use_exp_vol = use_softplus, use_exp_vol
-        for nm, arr in (('M_B0', M_B0), ('M_alpha', M_alpha), ('M_gam', M_gam), ('M_eta', M_eta)):
-            self.register_buffer(nm, torch.tensor(arr, dtype=torch.float32))
-        for nm in ('b1', 'b2', 'b3', 'c', 'B0', 'alpha', 'Gamma', 'const_s'):
-            setattr(self, nm, nn.Parameter(torch.tensor(init_dict[nm], dtype=torch.float32)))
-        self.raw_df = nn.Parameter(torch.full((d,), 5.5))
-        if use_softplus:
-            p0 = float(np.clip((T_star_init + 0.05) / 0.45, 0.05, 0.95))
-            self.raw_Tstar = nn.Parameter(torch.tensor(math.log(p0 / (1.0 - p0))))
-            self.raw_kappa = nn.Parameter(torch.tensor(-0.34))
-            self.gamma = nn.Parameter(torch.zeros(r))
-            self.phi_warm = nn.Parameter(torch.zeros(4, 2))
-        else:
-            self.raw_Tstar = self.raw_kappa = self.gamma = self.phi_warm = None
-        self.eta = nn.Parameter(torch.zeros(d, 3)) if use_exp_vol else None
-
-    def df(self): return 2.5 + F.softplus(self.raw_df)
-    def T_star(self): return (-0.05 + 0.45 * torch.sigmoid(self.raw_Tstar)) if self.use_softplus else torch.tensor(0.20)
-    def kappa(self): return (3.0 + 12.0 * torch.sigmoid(self.raw_kappa)) if self.use_softplus else torch.tensor(8.0)
-
-    def equilibria(self, Zs, Tg):
-        sp_w = F.softplus(self.kappa() * (Tg - self.T_star())) / self.kappa() if self.use_softplus else torch.zeros_like(Tg)
-        g1, g2, g3 = (self.gamma[0], self.gamma[1], self.gamma[2]) if self.use_softplus else (0.0, 0.0, 0.0)
-        th1 = Zs[:, 1] - (self.b1[0] + self.b1[1] * Zs[:, 0]) + g1 * sp_w
-        th2 = Zs[:, 2] - (self.b2[0] + self.b2[1] * Zs[:, 1]) + g2 * sp_w
-        th3 = Zs[:, 3] - (self.b3[0] + self.b3[1] * Zs[:, 1]) + g3 * sp_w
-        return torch.stack([th1, th2, th3], dim=1), sp_w
-
-    def inverse(self, Y, Ylag, Zs, Tg):
-        th, sp_w = self.equilibria(Zs, Tg)
-        mu = (self.c.unsqueeze(0) + Y @ (self.B0 * self.M_B0).T
-              + th @ (self.alpha * self.M_alpha).T + Ylag @ (self.Gamma * self.M_gam).T)
-        if self.use_softplus:
-            add_m = sp_w.unsqueeze(1) * (Y[:, [2, 3]] @ self.phi_warm.T)
-            mu = torch.cat([mu[:, :4], mu[:, 4:] + add_m], dim=1)
-        s = self.const_s.unsqueeze(0).expand(Y.size(0), -1)
-        return (Y - mu) * torch.exp(-s), s, th
-
-    def nll(self, Y, Ylag, Zs, Tg):
-        eps, log_s, _ = self.inverse(Y, Ylag, Zs, Tg)
-        nu = self.df().unsqueeze(0)
-        return (torch.lgamma(0.5 * nu) - torch.lgamma(0.5 * (nu + 1.0)) + 0.5 * torch.log(nu * np.pi)
-                + 0.5 * (nu + 1.0) * torch.log1p((eps ** 2) / nu) + log_s).sum(1).mean()
-
-m1 = CRSCVecmV2(init_d, use_softplus=False); m1.load_state_dict(ckpt['states']['M1_LinVECM']); m1.eval()
-m2 = CRSCVecmV2(init_d, use_softplus=True);  m2.load_state_dict(ckpt['states']['M2_DGP2A_Softplus']); m2.eval()
-
-# 2. Audit M2's own equilibria & auto-stabilize gamma only if any equilibrium fails ADF_p < 0.05
-def audit_m2(mod):
-    with torch.no_grad():
-        eps, _, th = mod.inverse(*tens)
-    th_np = th.numpy()
-    rows = []
-    for k, nm in enumerate(('th1_EB', 'th2_usT', 'th3_pdsi')):
-        s = th_np[:, k]
-        P = np.abs(np.fft.rfft(s - s.mean()))[1:] ** 2
-        p = P[P > 0] / P.sum()
-        rows.append({
-            'Eq': nm, 'ADF_p': round(adfuller(s, regression='c', autolag='AIC')[1], 4),
-            'KPSS_p': round(kpss(s, regression='c', nlags='auto')[1], 4),
-            'SpecEnt': round(float(-np.sum(p * np.log(p)) / np.log(len(P))), 4),
-        })
-    return pd.DataFrame(rows).set_index('Eq'), eps.numpy()
-
-m2_eq, eps_m2 = audit_m2(m2)
-print("=== 1. M2_DGP2A_Softplus Equilibrium Audit ===")
-print(f"T_star = {m2.T_star().item():.3f} C | kappa = {m2.kappa().item():.2f} | gamma = {np.round(m2.gamma.detach().numpy(), 3)}")
-print(m2_eq)
-
-gamma_pen = 0.0
-if (m2_eq['ADF_p'] >= 0.05).any():
-    print("-> Non-stationary equilibrium detected in M2; running mild gamma regularization (pen=0.05)...")
-    gamma_pen = 0.05
-    m2_stab = CRSCVecmV2(init_d, use_softplus=True, T_star_init=float(m2.T_star().item()))
-    sd = m2_stab.state_dict()
-    for k, val in m1.state_dict().items():
-        if k in sd and sd[k].shape == val.shape: sd[k] = val.clone()
-    m2_stab.load_state_dict(sd)
-    opt = torch.optim.AdamW(m2_stab.parameters(), lr=2e-3, weight_decay=0.0)
-    for _ in range(500):
-        m2_stab.train(); opt.zero_grad()
-        loss = m2_stab.nll(*tens) + gamma_pen * (m2_stab.gamma ** 2).mean()
-        loss.backward(); torch.nn.utils.clip_grad_norm_(m2_stab.parameters(), 5.0); opt.step()
-    m2 = m2_stab.eval()
-    m2_eq, eps_m2 = audit_m2(m2)
-    print(f"Stabilized M2: T_star = {m2.T_star().item():.3f} C | gamma = {np.round(m2.gamma.detach().numpy(), 3)}")
-    print(m2_eq)
-
-with torch.no_grad():
-    eps_m1 = m1.inverse(*tens)[0].numpy()
-
-# 3. Fast Vectorized NumPy 10-Year Forward Recursion (Natural Units)
+# 6. Paired 10-Year Forward Recursion (Exact do-intervention for 5y +5% CO2 Ramp + Local Impulses)
 def extract_np(mod):
     with torch.no_grad():
         return dict(
-            use_sp=mod.use_softplus,
-            b1=mod.b1.numpy(), b2=mod.b2.numpy(), b3=mod.b3.numpy(), c=mod.c.numpy(),
-            B0=(mod.B0 * mod.M_B0).numpy(), alpha=(mod.alpha * mod.M_alpha).numpy(),
+            use_sp=mod.use_softplus, b1=mod.b1.numpy(), b2=mod.b2.numpy(), b3_0=float(mod.b3_0[0].item()),
+            c=mod.c.numpy(), B0=(mod.B0 * mod.M_B0).numpy(), alpha=(mod.alpha * mod.M_alpha).numpy(),
             Gamma=(mod.Gamma * mod.M_gam).numpy(), exp_s=np.exp(mod.const_s.numpy()),
             T_star=float(mod.T_star().item()), kappa=float(mod.kappa().item()),
-            gamma=mod.gamma.numpy() if mod.use_softplus else np.zeros(r),
-            phi=mod.phi_warm.numpy() if mod.use_softplus else np.zeros((4, 2)),
+            gamma=mod.gamma().numpy(), phi=mod.phi_warm.numpy() if mod.use_softplus else np.zeros((4, 3)),
         )
 
-def step_np(p, Z_prev, Ylag, eps, shock_idx=None, delta_nat=0.0):
-    Zs = (Z_prev - z_mu) / z_sd
-    Tg = Z_prev[:, 1]
-    if p['use_sp']:
-        x = p['kappa'] * (Tg - p['T_star'])
-        sp_w = (np.maximum(x, 0.0) + np.log1p(np.exp(-np.abs(x)))) / p['kappa']
-        g1, g2, g3 = p['gamma']
-    else:
-        sp_w, g1, g2, g3 = np.zeros(len(Tg)), 0.0, 0.0, 0.0
-
-    th = np.column_stack([
-        Zs[:, 1] - (p['b1'][0] + p['b1'][1] * Zs[:, 0]) + g1 * sp_w,
-        Zs[:, 2] - (p['b2'][0] + p['b2'][1] * Zs[:, 1]) + g2 * sp_w,
-        Zs[:, 3] - (p['b3'][0] + p['b3'][1] * Zs[:, 1]) + g3 * sp_w,
-    ])
-    base = p['c'][None, :] + th @ p['alpha'].T + Ylag @ p['Gamma'].T
-    Y = np.zeros((len(Tg), d))
-    for j in order:
-        mu_j = base[:, j] + Y @ p['B0'][j]
-        if p['use_sp'] and j >= 4:
-            mu_j = mu_j + sp_w * (Y[:, 2] * p['phi'][j - 4, 0] + Y[:, 3] * p['phi'][j - 4, 1])
-        Y[:, j] = mu_j + p['exp_s'][j] * eps[:, j] + (delta_nat / dz_sd[j] if shock_idx == j else 0.0)
-    return Z_prev + Y * dz_sd[None, :], np.hstack([Y, Ylag[:, :-d]])
-
-def compute_long_irf(pars, eps_pool, hist_idx, shock_idx, delta_nat, H=120, n_mc=3, seed=42):
+def compute_long_irf(p, eps_pool, hist_idx, shock_kind, shock_idx=0, delta_nat=0.0, H=120, n_mc=3, seed=42):
     rng = np.random.default_rng(seed)
-    Z0 = np.tile(Z_lag1[hist_idx], (n_mc, 1))
-    Yl0 = np.tile(Ylag_np[hist_idx], (n_mc, 1))
-    N_s = len(Z0)
+    Zb = np.tile(Z_lag1[hist_idx], (n_mc, 1)); Zs_ = Zb.copy()
+    Ylb = np.tile(Ylag_np[hist_idx], (n_mc, 1)); Yls = Ylb.copy()
+    N_s = len(Zb)
     draw = rng.integers(0, len(eps_pool), size=(H + 1, N_s, d))
     E = np.stack([eps_pool[draw[:, :, j], j] for j in range(d)], axis=-1)
-
-    Zb, Ylb, Zs_, Yls = Z0.copy(), Yl0.copy(), Z0.copy(), Yl0.copy()
     irf = np.zeros((H + 1, d))
+
     for h in range(H + 1):
-        si = shock_idx if h == 0 else None
-        Zb, Ylb = step_np(pars, Zb, Ylb, E[h], shock_idx=si, delta_nat=0.0)
-        Zs_, Yls = step_np(pars, Zs_, Yls, E[h], shock_idx=si, delta_nat=delta_nat)
+        out_Y = []
+        for Zcur, Ylcur in ((Zb, Ylb), (Zs_, Yls)):
+            zst = (Zcur - z_mu) / z_sd
+            Tg = Zcur[:, 1]
+            if p['use_sp']:
+                x = p['kappa'] * (Tg - p['T_star'])
+                sp_w = (np.maximum(x, 0.0) + np.log1p(np.exp(-np.abs(x)))) / p['kappa']
+                g = p['gamma']
+            else:
+                sp_w, g = np.zeros(N_s), np.zeros(r)
+            th = np.column_stack([
+                zst[:, 1] - (p['b1'][0] + p['b1'][1] * zst[:, 0]) + g[0] * sp_w,
+                zst[:, 2] - (p['b2'][0] + p['b2'][1] * zst[:, 1]) + g[1] * sp_w,
+                zst[:, 3] - p['b3_0'] + g[2] * sp_w,
+            ])
+            base = p['c'][None, :] + th @ p['alpha'].T + Ylcur @ p['Gamma'].T
+            out_Y.append((base, sp_w))
+
+        (base_b, sp_b), (base_s, sp_s) = out_Y
+        Yb, Ys = np.zeros((N_s, d)), np.zeros((N_s, d))
+        for j in order:
+            mb = base_b[:, j] + Yb @ p['B0'][j]
+            ms = base_s[:, j] + Ys @ p['B0'][j]
+            if p['use_sp'] and j >= 4:
+                mb = mb + sp_b * (Yb[:, [1, 2, 3]] @ p['phi'][j - 4])
+                ms = ms + sp_s * (Ys[:, [1, 2, 3]] @ p['phi'][j - 4])
+            Yb[:, j] = mb + p['exp_s'][j] * E[h, :, j]
+            Ys[:, j] = ms + p['exp_s'][j] * E[h, :, j]
+            if shock_kind == 'co2_ramp' and j == 0:
+                Ys[:, 0] = Yb[:, 0] + ((delta_nat / 60.0) / dz_sd[0] if h < 60 else 0.0)
+            elif shock_kind == 'impulse' and h == 0 and j == shock_idx:
+                Ys[:, j] = Ys[:, j] + delta_nat / dz_sd[j]
+
+        Zb = Zb + Yb * dz_sd[None, :]; Zs_ = Zs_ + Ys * dz_sd[None, :]
+        Ylb = np.hstack([Yb, Ylb[:, :-d]]); Yls = np.hstack([Ys, Yls[:, :-d]])
         irf[h] = (Zs_ - Zb).mean(axis=0)
     return irf
 
-# 4. Run Permanent Global vs. Transitory Local Shocks (Warm vs. Cool vs. Linear M1)
-T_star_m2 = float(m2.T_star().item())
 warm_idx = np.where(Tg_np > T_star_m2)[0]
-cool_idx = np.where(Tg_np <= 0.0)[0]       # pre-2000 cool histories stay clearly below T*
+cool_idx = np.where(Tg_np <= 0.0)[0]
 p1, p2 = extract_np(m1), extract_np(m2)
-H = 120  # 10 years
+H = 120
 
 shocks = [
-    ('CO2_+5%',        0,  5.0),  # Permanent +5% global radiative forcing
-    ('GlobalT_+0.25C', 1,  0.25), # +0.25 C global warming impulse
-    ('usT_+1C',        2,  1.0),  # Local U.S. +1 C heat shock
-    ('PDSI_-2',        3, -2.0),  # Local U.S. -2 drought shock
+    ('CO2_ramp5',      'co2_ramp', 0,  5.0),
+    ('GlobalT_+0.25C', 'impulse',  1,  0.25),
+    ('usT_+1C',        'impulse',  2,  1.0),
+    ('PDSI_-2',        'impulse',  3, -2.0),
 ]
 
 irf_warm, irf_cool, irf_lin = {}, {}, {}
-print(f"\n=== 2. 10-Year IRFs (Warm n={len(warm_idx)} vs. Cool n={len(cool_idx)} vs. M1 Linear) ===")
-for lbl, si, dl in shocks:
-    irf_warm[lbl] = compute_long_irf(p2, eps_m2, warm_idx, si, dl, H=H, n_mc=4)
-    irf_cool[lbl] = compute_long_irf(p2, eps_m2, cool_idx, si, dl, H=H, n_mc=2)
-    irf_lin[lbl]  = compute_long_irf(p1, eps_m1, warm_idx, si, dl, H=H, n_mc=4)
+print(f"\n=== 3. Clean 10-Year IRFs (Warm n={len(warm_idx)} vs. Cool n={len(cool_idx)} vs. Linear M1) ===")
+for lbl, sk, si, dl in shocks:
+    irf_warm[lbl] = compute_long_irf(p2, eps_m2, warm_idx, sk, si, dl, H=H, n_mc=4)
+    irf_cool[lbl] = compute_long_irf(p2, eps_m2, cool_idx, sk, si, dl, H=H, n_mc=2)
+    irf_lin[lbl]  = compute_long_irf(p1, eps_m1, warm_idx, sk, si, dl, H=H, n_mc=4)
     tbl = pd.DataFrame({
         'Own_W': irf_warm[lbl][[0, 12, 60, 120], si],
+        'GlobT_W': irf_warm[lbl][[0, 12, 60, 120], 1],
+        'PDSI_W': irf_warm[lbl][[0, 12, 60, 120], 3],
         **{f'{mc}_W': irf_warm[lbl][[0, 12, 60, 120], cols.index(mc)] for mc in macro_cols},
         'Inc_C': irf_cool[lbl][[0, 12, 60, 120], 4],
         'Inc_M1': irf_lin[lbl][[0, 12, 60, 120], 4],
-        'TP_C': irf_cool[lbl][[0, 12, 60, 120], 7],
     }, index=['h=0', '1y', '5y', '10y']).round(3)
-    print(f"\n[{lbl}] (Natural units: % Inc/PCE/CO2, C Temp, pp Rates):\n{tbl.to_string()}")
+    print(f"\n[{lbl}]:\n{tbl.to_string()}")
 
-# 5. Moving-Block Bootstrap 90% Simultaneous sup-t Bands on M2 Warm Regime (B=30 fast; set B=200 for paper)
-plot_shocks = [('CO2_+5%', 0, 5.0), ('usT_+1C', 2, 1.0), ('PDSI_-2', 3, -2.0)]
+# 7. Moving-Block Bootstrap 90% Simultaneous sup-t Bands (M2 Warm Regime, B=30; bump to 200 for paper)
+plot_shocks = [('CO2_ramp5', 'co2_ramp', 0, 5.0), ('usT_+1C', 'impulse', 2, 1.0), ('PDSI_-2', 'impulse', 3, -2.0)]
 B, block = 30, 12
 rng = np.random.default_rng(42)
-base_sd = copy.deepcopy(m2.state_dict())
-boot_draws = {lbl: [] for lbl, _, _ in plot_shocks}
+boot_draws = {lbl: [] for lbl, *_ in plot_shocks}
 
 for b in range(B):
     starts = rng.integers(0, T_eff - block + 1, size=int(np.ceil(T_eff / block)))
     bidx = np.concatenate([np.arange(s, s + block) for s in starts])[:T_eff]
-    bt = [x[bidx] for x in tens]
-    net = CRSCVecmV2(init_d, use_softplus=True)
-    net.load_state_dict(base_sd)
-    opt = torch.optim.AdamW(net.parameters(), lr=1.5e-3, weight_decay=0.0)
-    net.train()
-    for _ in range(100):
-        opt.zero_grad()
-        loss = net.nll(*bt) + (gamma_pen + 1e-2) * (net.gamma ** 2).mean() + 1e-2 * (net.phi_warm ** 2).mean()
-        loss.backward(); torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0); opt.step()
-    net.eval()
-    pb = extract_np(net)
+    net_b = train_two_stage(tens_full, bidx, init_full, init_from=m2, wd_nl=2e-2,
+                            st_a=((80, 1.5e-3),), st_b=((80, 1.5e-3),), seed=100 + b, use_softplus=True)
+    pb = extract_np(net_b)
     with torch.no_grad():
-        eps_b = net.inverse(*bt)[0].numpy()
-    ok = True
-    tmp = {}
-    for lbl, si, dl in plot_shocks:
-        arr = compute_long_irf(pb, eps_b, warm_idx, si, dl, H=H, n_mc=2, seed=100 + b)
+        eps_b = net_b.inverse(*[x[bidx] for x in tens_full])[0].numpy()
+    tmp, ok = {}, True
+    for lbl, sk, si, dl in plot_shocks:
+        arr = compute_long_irf(pb, eps_b, warm_idx, sk, si, dl, H=H, n_mc=2, seed=200 + b)
         if (not np.all(np.isfinite(arr))) or np.max(np.abs(arr)) > 500.0:
             ok = False; break
         tmp[lbl] = arr
@@ -1165,10 +1001,10 @@ for b in range(B):
         for lbl in tmp:
             boot_draws[lbl].append(tmp[lbl])
 
-boot_arr = {lbl: np.asarray(boot_draws[lbl]) for lbl, _, _ in plot_shocks}
-print(f"\n=== 3. Simultaneous 90% sup-t Summary (M2 Warm Regime, valid B={len(boot_arr['CO2_+5%'])}/{B}) ===")
+boot_arr = {lbl: np.asarray(boot_draws[lbl]) for lbl, *_ in plot_shocks}
+print(f"\n=== 4. Simultaneous 90% sup-t Summary (Clean M2 Warm, valid B={len(boot_arr['CO2_ramp5'])}/{B}) ===")
 sup_rows, band_cache = [], {}
-for lbl, _, _ in plot_shocks:
+for lbl, *_ in plot_shocks:
     pt, dr = irf_warm[lbl], boot_arr[lbl]
     se = dr.std(axis=0, ddof=1)
     band_cache[lbl] = {}
@@ -1187,13 +1023,13 @@ for lbl, _, _ in plot_shocks:
 sup_df = pd.DataFrame(sup_rows)
 print(sup_df.to_string(index=False))
 
-# 6. Plot 1: Macro-Bond 10-Year Nonlinear IRFs (Warm vs. Cool vs. Linear M1)
+# 8. Plots (300 dpi)
 yrs = np.arange(H + 1) / 12.0
-s_titles = {'CO2_+5%': 'Permanent Global CO₂ (+5%)', 'usT_+1C': 'Local U.S. Heat (+1 °C)', 'PDSI_-2': 'Local U.S. Drought (-2 PDSI)'}
+s_titles = {'CO2_ramp5': 'Permanent +5% CO₂ Ramp (5y)', 'usT_+1C': 'Local U.S. Heat (+1 °C)', 'PDSI_-2': 'Local U.S. Drought (-2 PDSI)'}
 r_titles = {'W875RX1': 'Real Income (%)', 'PCEPILFE': 'Core PCE Level (%)', 'ACMRNY10': '10Y Exp. Rate (pp)', 'ACMTP10': '10Y Term Prem. (pp)'}
 
 fig, axes = plt.subplots(3, 4, figsize=(13.2, 8.2), sharex=True)
-for r_i, (lbl, _, _) in enumerate(plot_shocks):
+for r_i, (lbl, *_) in enumerate(plot_shocks):
     for c_i, mc in enumerate(macro_cols):
         ax = axes[r_i, c_i]
         j = cols.index(mc)
@@ -1215,37 +1051,35 @@ for r_i, (lbl, _, _) in enumerate(plot_shocks):
 
 hnd, lab = axes[0, 0].get_legend_handles_labels()
 fig.legend(hnd, lab, loc='upper center', ncol=5, frameon=False, bbox_to_anchor=(0.5, 0.965))
-fig.suptitle('Idea 2: Permanent Global Forcing vs. Transitory Local Climate — 10-Year U.S. Macro-Bond IRFs',
+fig.suptitle('Idea 2: Permanent Global CO₂ Forcing vs. Transitory Local Climate — 10-Year U.S. Macro-Bond IRFs',
              fontsize=12, fontweight='bold', y=0.995)
 fig.tight_layout(rect=[0, 0, 1, 0.935])
-fig.savefig('fig_idea2_macro_irfs.png', dpi=300, bbox_inches='tight')
+fig.savefig('fig_idea2_macro_irfs_v2.png', dpi=300, bbox_inches='tight')
 plt.show()
 
-# 7. Plot 2: Physical Persistence Falsification (Permanent Global vs. Mean-Reverting Local)
 fig2, axes2 = plt.subplots(1, 3, figsize=(11.5, 3.2), sharex=True)
 phys_specs = [
-    ('CO2_+5%', [(0, 'CO₂ (%)', '#1A73E8'), (1, 'Global Temp (°C × 10)', '#D93025', 10.0), (2, 'U.S. Temp (°C × 10)', '#00897B', 10.0)]),
-    ('usT_+1C', [(2, 'U.S. Temp (°C)', '#00897B', 1.0), (3, 'PDSI', '#E65100', 1.0)]),
-    ('PDSI_-2', [(3, 'PDSI', '#E65100', 1.0), (2, 'U.S. Temp (°C)', '#00897B', 1.0)]),
+    ('CO2_ramp5', [(0, 'CO₂ (%)', '#1A73E8', 1.0), (1, 'Global Temp (°C × 10)', '#D93025', 10.0),
+                   (2, 'U.S. Temp (°C × 10)', '#00897B', 10.0), (3, 'PDSI', '#E65100', 1.0)]),
+    ('usT_+1C',   [(2, 'U.S. Temp (°C)', '#00897B', 1.0), (3, 'PDSI', '#E65100', 1.0)]),
+    ('PDSI_-2',   [(3, 'PDSI', '#E65100', 1.0), (2, 'U.S. Temp (°C)', '#00897B', 1.0)]),
 ]
 for ax, (lbl, lines) in zip(axes2, phys_specs):
-    for item in lines:
-        idx_v, nm, col_c = item[0], item[1], item[2]
-        mult = item[3] if len(item) > 3 else 1.0
+    for idx_v, nm, col_c, mult in lines:
         ax.plot(yrs, irf_warm[lbl][:, idx_v] * mult, color=col_c, lw=2.0, label=nm)
     ax.axhline(0.0, color='black', lw=0.7, ls=':')
     ax.set_title(s_titles[lbl], fontsize=10, fontweight='bold')
     ax.set_xlabel('Years', fontsize=9)
     ax.set_xticks([0, 2, 4, 6, 8, 10])
     ax.spines[['top', 'right']].set_visible(False)
-    ax.legend(frameon=False, fontsize=8.5)
+    ax.legend(frameon=False, fontsize=8)
 axes2[0].set_ylabel('Response (Natural Units)', fontsize=9)
-fig2.suptitle('Physical Persistence Check: Permanent Global Forcing vs. Transitory Local Shocks', fontsize=11, fontweight='bold', y=1.02)
+fig2.suptitle('Physical Persistence Check: Permanent Global Forcing Ramp vs. Mean-Reverting Local Shocks',
+              fontsize=11, fontweight='bold', y=1.02)
 fig2.tight_layout()
-fig2.savefig('fig_idea2_climate_persistence.png', dpi=300, bbox_inches='tight')
+fig2.savefig('fig_idea2_climate_persistence_v2.png', dpi=300, bbox_inches='tight')
 plt.show()
 
-with open('idea2_step6_irfs.pkl', 'wb') as f:
-    pickle.dump({'m2_eq': m2_eq, 'irf_warm': irf_warm, 'irf_cool': irf_cool, 'irf_lin': irf_lin,
-                 'boot_arr': boot_arr, 'sup_df': sup_df}, f)
-print("\nSaved idea2_step6_irfs.pkl & plots!")
+torch.save({'states': {k: m.state_dict() for k, m in models.items()}, 'sup_df': sup_df,
+            'irf_warm': irf_warm, 'irf_cool': irf_cool, 'irf_lin': irf_lin}, 'idea2_final_clean.pt')
+print("\nSaved idea2_final_clean.pt & v2 plots!")
