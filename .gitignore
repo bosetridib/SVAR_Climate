@@ -6,6 +6,18 @@
 # C extensions
 *.so
 
+# Quarto cache & internal state
+/.quarto/
+*_files/
+*_cache/
+_site/
+_book/
+
+# Rendered outputs (remove .pdf or .tex if you want to track them)
+*.html
+*.pdf
+*.tex
+
 # LIN/
 # Distribution / packaging
 .Python

@@ -1,5 +1,32 @@
 ---
-title: "svar_short"
-format: html
+title: "Latent Climate Regimes, Shifting Macro-Financial Channels, and Asymmetric Shock Propagation: A Structural Causal Normalizing Flow SVAR Analysis of the U.S. Economy"
+author: "Tridib Bose"
+# bibliography: references.bib
+format:
+  html:
+    toc: true
+    html-math-method: katex
+  pdf:
+    documentclass: article
+    keep-tex: true
+    number-sections: true
 ---
 
+## Abstract
+Apply SCML for short run identification.
+
+## Introduction
+
+Studies short run impact of weather disturbance on U.S. economy. The methodology uses SCML models.
+
+## Data
+
+The dataset comprises of the US data to measure the short run impact of weather on the economy.
+
+## Methodology
+
+Uses SCML algorithm for identification.
+
+## Conclusion
+
+We find the nonlinear IRFs.
