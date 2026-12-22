@@ -156,8 +156,8 @@ df_panel_expectations = pd.concat(
 df_panel = df_panel_core.copy()
 macro_cols = macro_cols_core.copy()
 
-df_panel = df_panel_expectations.copy()
-macro_cols = macro_cols_expectations.copy()
+# df_panel = df_panel_expectations.copy()
+# macro_cols = macro_cols_expectations.copy()
 #########
 
 # Build 11 calendar-month dummies + intercept (assumes DatetimeIndex or PeriodIndex)
