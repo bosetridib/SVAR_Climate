@@ -1510,7 +1510,7 @@ plot_irf_grid('mean', 'fig1_mean_irfs.png', 'Core U.S. Mean IRFs to Acute Climat
 plot_irf_grid('vol',  'fig2_vol_irfs.png',  r'Core U.S. Multiplicative Volatility IRFs (% Change in $\exp(s_j)$, M3B)')
 
 # Figure 3: Kolesar & Plagborg-Moller (2025) Implied Weight Functions
-trapz = getattr(np, 'trapezoid', np.trapz)
+trapz = getattr(np, 'trapezoid', np.trapezoid)
 fig, axes = plt.subplots(1, n_clim, figsize=(11.5, 3.3), sharey=True)
 for i, (ax, cname) in enumerate(zip(axes, cols[:n_clim])):
     x = df_core_std[cname].to_numpy(float)

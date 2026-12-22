@@ -1,0 +1,296 @@
+          ADF_Stat   ADF_p  KPSS_Stat  KPSS_p  lb_6lag_stat  lb_6lag_pval  lb_12lag_stat  lb_12lag_pval
+Variable                                                                                               
+T90         -2.720  0.0706      2.869  0.0100    306.688949  3.015166e-63     505.278046  1.668144e-100
+Rx5Day      -7.177  0.0000      0.812  0.0100     58.124640  1.081160e-10      82.760241   1.224623e-12
+zndx       -10.827  0.0000      0.539  0.0329    278.204935  3.805832e-57     313.679109   6.273668e-60
+W875RX1     -5.726  0.0000      0.092  0.1000      4.353911  6.288993e-01      18.754732   9.462190e-02
+PCEPILFE   -13.341  0.0000      0.135  0.1000    128.342017  2.871218e-25     136.144547   3.588072e-23
+ebp         -5.615  0.0000      0.103  0.1000   2089.355915  0.000000e+00    2541.612753   0.000000e+00
+macro_h1    -3.922  0.0019      0.201  0.1000   2957.154005  0.000000e+00    4405.821836   0.000000e+00
+
+          Used_KRR  ADF_p  KPSS_p   LB6_p  LB12_p
+Variable                                         
+T90          False    0.0     0.1  0.9993     1.0
+Rx5Day       False    0.0     0.1  1.0000     1.0
+zndx          True    0.0     0.1  0.9994     1.0
+
+          F_stat   p_val  Seasonal
+Variable                          
+T90       1.3663  0.1845     False
+Rx5Day    1.1950  0.2867     False
+zndx      1.3921  0.1720     False
+W875RX1   1.3282  0.2043     False
+PCEPILFE  5.7577  0.0000      True
+ebp       0.8057  0.6345     False
+macro_h1  0.7667  0.6737     False
+>>> for col in seas_df.index[seas_df['Seasonal']]:
+...     df_panel[col] = df_panel[col] - df_panel.groupby(months)[col].transform('mean')
+... 
+
+           W_asymp  p_asymp  W_boot  p_boot  n_outliers  pct_outliers  max_abs_diff
+Macro_Var                                                                          
+W875RX1     341.70      0.0  334.43  0.0033          35          5.62        0.0752
+PCEPILFE     52.64      0.0   43.03  0.0066          20          3.21        0.0093
+ebp         275.68      0.0  255.97  0.0033          46          7.38        0.0239
+macro_h1     76.45      0.0   71.65  0.0033          40          6.42        0.0006
+
+
+Total flagged months: 112
+
+            W875RX1  PCEPILFE    ebp  macro_h1
+2020-04-01     True      True  False      True
+2020-05-01     True     False  False     False
+2020-06-01     True     False  False      True
+2020-07-01    False      True  False      True
+2020-09-01    False     False  False      True
+2020-10-01     True     False  False     False
+2021-02-01    False     False   True      True
+2021-03-01    False     False  False      True
+2021-04-01    False      True  False      True
+2021-10-01    False     False  False      True
+2022-03-01    False     False   True     False
+2022-06-01    False      True  False     False
+2022-07-01     True     False  False     False
+2022-08-01    False     False  False      True
+2023-02-01    False     False  False      True
+
+          LZ_int8  LZ_f32  LZ_f64  SpecEnt  PermEnt   Dim_H
+T90        1.0176  0.9441  0.9657   0.9273   0.9986  1.9900
+Rx5Day     1.0176  0.9461  0.9677   0.9361   0.9996  1.9900
+zndx       1.0032  0.9505  0.9734   0.9292   0.9992  1.9900
+W875RX1    0.7684  0.9461  0.9193   0.9311   0.9964  1.9811
+PCEPILFE   0.8387  0.9489  0.9631   0.8944   0.9952  1.9900
+ebp        0.9217  0.9493  0.9645   0.6224   0.9863  1.6738
+macro_h1   0.9601  0.8614  0.9367   0.5196   0.8247  1.1152 
+
+Min J_LZ (f32): 0.8614
+
+
+[LIN K=3] 34 edges:
+
+  T90(t-0) --> Rx5Day(t)
+  T90(t-0) --> W875RX1(t)
+  T90(t-0) --> PCEPILFE(t)
+  Rx5Day(t-0) --> ebp(t)
+  zndx(t-0) --> T90(t)
+  zndx(t-0) --> W875RX1(t)
+  macro_h1(t-0) --> PCEPILFE(t)
+  T90(t-1) --> T90(t)
+  T90(t-1) --> ebp(t)
+  T90(t-1) --> macro_h1(t)
+  Rx5Day(t-1) --> ebp(t)
+  zndx(t-1) --> Rx5Day(t)
+  zndx(t-1) --> PCEPILFE(t)
+  W875RX1(t-1) --> W875RX1(t)
+  PCEPILFE(t-1) --> W875RX1(t)
+  PCEPILFE(t-1) --> ebp(t)
+  ebp(t-1) --> PCEPILFE(t)
+  ebp(t-1) --> ebp(t)
+  macro_h1(t-1) --> W875RX1(t)
+  macro_h1(t-1) --> macro_h1(t)
+  T90(t-2) --> T90(t)
+  T90(t-2) --> W875RX1(t)
+  zndx(t-2) --> ebp(t)
+  ebp(t-2) --> W875RX1(t)
+  macro_h1(t-2) --> PCEPILFE(t)
+  T90(t-3) --> T90(t)
+  T90(t-3) --> PCEPILFE(t)
+  Rx5Day(t-3) --> ebp(t)
+  zndx(t-3) --> T90(t)
+  zndx(t-3) --> PCEPILFE(t)
+  zndx(t-3) --> macro_h1(t)
+  PCEPILFE(t-3) --> ebp(t)
+  PCEPILFE(t-3) --> macro_h1(t)
+  macro_h1(t-3) --> macro_h1(t)
+
+
+Regime counts:
+ regime
+0    401
+2    149
+1     73
+Name: count, dtype: int64
+
+
+Module shift probs (higher = equation shifts in that regime):
+           Regime_1  Regime_2
+T90          0.885     0.610
+Rx5Day       0.828     0.853
+zndx         0.835     0.835
+W875RX1      0.827     0.394
+PCEPILFE     0.877     0.459
+ebp          0.791     0.527
+macro_h1     0.742     0.815
+
+
+
+=== 1. Edge Consensus ===
+                    Edge  lag  LIN LPCMCI  CDANs  Votes
+       T90(t-0)->Rx5Day    0    1    o-o      1      3
+         zndx(t-0)->T90    0    1    o-o      1      3
+         T90(t-0)->zndx    0    0    o-o      1      2
+       Rx5Day(t-0)->T90    0    0    o-o      1      2
+      Rx5Day(t-0)->zndx    0    0    o-o      1      2
+      zndx(t-0)->Rx5Day    0    0    o-o      1      2
+ PCEPILFE(t-0)->W875RX1    0    0    -->      1      2
+      T90(t-0)->W875RX1    0    1      .      0      1
+     T90(t-0)->PCEPILFE    0    1      .      0      1
+       Rx5Day(t-0)->ebp    0    1      .      0      1
+     zndx(t-0)->W875RX1    0    1      .      0      1
+     ebp(t-0)->macro_h1    0    0      .      1      1
+ macro_h1(t-0)->W875RX1    0    0      .      1      1
+macro_h1(t-0)->PCEPILFE    0    1      .      0      1
+  W875RX1(t-1)->W875RX1    1    1    -->      1      3
+          ebp(t-1)->ebp    1    1    -->      1      3
+macro_h1(t-1)->macro_h1    1    1    -->      1      3
+PCEPILFE(t-1)->PCEPILFE    1    0    <->      1      2
+          T90(t-1)->T90    1    1      .      0      1
+          T90(t-1)->ebp    1    1      .      0      1
+     T90(t-1)->macro_h1    1    1      .      0      1
+       Rx5Day(t-1)->ebp    1    1      .      0      1
+      zndx(t-1)->Rx5Day    1    1      .      0      1
+    zndx(t-1)->PCEPILFE    1    1      .      0      1
+ W875RX1(t-1)->PCEPILFE    1    0    <->      0      1
+ PCEPILFE(t-1)->W875RX1    1    1      .      0      1
+     PCEPILFE(t-1)->ebp    1    1      .      0      1
+     ebp(t-1)->PCEPILFE    1    1      .      0      1
+ macro_h1(t-1)->W875RX1    1    1      .      0      1
+      T90(t-2)->W875RX1    2    1      .      1      2
+macro_h1(t-2)->macro_h1    2    0    -->      1      2
+          T90(t-2)->T90    2    1      .      0      1
+       T90(t-2)->Rx5Day    2    0      .      1      1
+       Rx5Day(t-2)->ebp    2    0      .      1      1
+         zndx(t-2)->ebp    2    1      .      0      1
+      W875RX1(t-2)->ebp    2    0    <->      0      1
+      ebp(t-2)->W875RX1    2    1      .      0      1
+          ebp(t-2)->ebp    2    0    -->      0      1
+macro_h1(t-2)->PCEPILFE    2    1      .      0      1
+macro_h1(t-3)->macro_h1    3    1    -->      0      2
+          T90(t-3)->T90    3    1      .      0      1
+     T90(t-3)->PCEPILFE    3    1      .      0      1
+       Rx5Day(t-3)->ebp    3    1      .      0      1
+         zndx(t-3)->T90    3    1      .      0      1
+    zndx(t-3)->PCEPILFE    3    1      .      0      1
+    zndx(t-3)->macro_h1    3    1      .      0      1
+PCEPILFE(t-3)->PCEPILFE    3    0      .      1      1
+     PCEPILFE(t-3)->ebp    3    1      .      0      1
+PCEPILFE(t-3)->macro_h1    3    1      .      0      1
+          ebp(t-3)->ebp    3    0    -->      0      1
+ macro_h1(t-3)->W875RX1    3    0    -->      0      1
+
+LIN macro->climate violations: 0
+
+
+=== 2. Changing Modules ===
+           Regime_1  Regime_2  CDANs_changing
+T90          0.885     0.610           False
+Rx5Day       0.828     0.853           False
+zndx         0.835     0.835           False
+W875RX1      0.827     0.394           False
+PCEPILFE     0.877     0.459            True
+ebp          0.791     0.527            True
+macro_h1     0.742     0.815           False
+
+=== 3A. Regimes vs. Macro Outliers ===
+ col_0   False  True  All
+regime                  
+0         331    70  401
+1          57    16   73
+2         123    26  149
+All       511   112  623
+
+=== 3B. Regimes vs. Climate Extremes (>2 SD) ===
+ col_0   False  True  All
+regime                  
+0         361    40  401
+1          55    18   73
+2         131    18  149
+All       547    76  623
+
+=== 3C. Mean & Std by Regime ===
+          T90       Rx5Day        zndx       W875RX1       PCEPILFE         ebp       macro_h1      
+        mean   std   mean   std  mean   std    mean   std     mean   std  mean   std     mean   std
+regime                                                                                             
+0      -0.02  0.96  -0.13  1.00 -0.13  1.01   -0.04  1.12     0.02  1.02 -0.10  1.03    -0.02  1.06
+1       0.50  1.29  -0.05  1.13 -0.04  1.06    0.30  1.01    -0.13  1.00  0.11  1.01    -0.17  0.76
+2      -0.20  0.86   0.38  0.81  0.37  0.84   -0.01  0.49    -0.01  0.93  0.21  0.90     0.12  0.93
+
+=== 4. Step-4 Lag-0 SCC Blocks ===
+ [['W875RX1'], ['ebp'], ['PCEPILFE'], ['T90', 'Rx5Day', 'zndx'], ['macro_h1']]
+
+=== 1. Upgraded Model Comparison (Lower Val NLL = Better) ===
+                 Train_Macro_NLL  Val_Macro_NLL  Best_Ep
+Model                                                   
+M1_Linear_VAR             1.6192         2.1021      672
+M3_NL_Affine              1.2074         1.6583       43
+M3B_Hinge_1B              1.1599         1.6429        4
+M4_Regime_Slope           1.1599         1.6429        0
+
+
+=== 2. M3B_Hinge_1B Sign/Size Asymmetry & Tail Volatility (h=0..12) ===
+
+ Shock     Resp  h     +1s     -1s   +2s/2   -2s/2  Vol_+2s%  Vol_-2s%
+   T90  W875RX1 12 -0.0359  0.0542 -0.0310  0.0830     -22.4      28.7
+   T90 PCEPILFE  1  0.0029 -0.0034  0.0026 -0.0042      -7.9      10.8
+   T90      ebp  3  0.0188 -0.0202  0.0217 -0.0203      19.4     -14.6
+   T90 macro_h1  5 -0.0010  0.0006 -0.0017 -0.0008      -6.7       5.6
+Rx5Day  W875RX1 12 -0.0597  0.0758 -0.0363  0.0761     -15.0      21.8
+Rx5Day PCEPILFE  1 -0.0072  0.0061 -0.0081  0.0062      -5.5       5.0
+Rx5Day      ebp  1  0.0080 -0.0069  0.0112 -0.0053     -17.9      25.7
+Rx5Day macro_h1  2  0.0005 -0.0006 -0.0005  0.0001       8.0      -7.9
+  zndx  W875RX1 12  0.0614 -0.0520  0.0681 -0.0492     -12.9      17.6
+  zndx PCEPILFE  3  0.0122 -0.0126  0.0118 -0.0126      11.5      10.4
+  zndx      ebp  3 -0.0513  0.0533 -0.0505  0.0546      -6.0       6.8
+  zndx macro_h1 12 -0.0011  0.0009 -0.0014  0.0010     -12.1      14.4
+
+
+=== 3. M4_Regime_Slope: Peak Response by Regime (Mean | Vol %) ===
+[T90_+2s]
+                  W875RX1         PCEPILFE               ebp         macro_h1
+Regime                                                                      
+0       -0.0541 | -22.4%  +0.0051 | -7.9%  +0.0435 | +19.4%  -0.0033 | -6.7%
+1       -0.0541 | -22.4%  +0.0051 | -7.9%  +0.0435 | +19.4%  -0.0033 | -6.7%
+2       -0.0541 | -22.4%  +0.0051 | -7.9%  +0.0435 | +19.4%  -0.0033 | -6.7%
+
+[Rx5Day_+2s]
+                  W875RX1         PCEPILFE               ebp         macro_h1
+Regime                                                                      
+0       -0.0614 | -15.0%  -0.0162 | -5.5%  +0.0223 | -17.9%  -0.0011 | +8.0%
+1       -0.0614 | -15.0%  -0.0162 | -5.5%  +0.0223 | -17.9%  -0.0011 | +8.0%
+2       -0.0614 | -15.0%  -0.0162 | -5.5%  +0.0223 | -17.9%  -0.0011 | +8.0%
+
+[zndx_-2s_drought]
+                  W875RX1          PCEPILFE              ebp          macro_h1
+Regime                                                                       
+0       +0.0480 | +17.6%  -0.0252 | +10.4%  +0.1092 | +6.8%  +0.0012 | +14.4%
+1       +0.0480 | +17.6%  -0.0252 | +10.4%  +0.1092 | +6.8%  +0.0012 | +14.4%
+2       +0.0480 | +17.6%  -0.0252 | +10.4%  +0.1092 | +6.8%  +0.0012 | +14.4%
+
+
+=== 4. Simultaneous 90% sup-t Significance (M3B, All 3 Adverse Shocks, B=30) ===
+
+           Shock Type     Resp  Peak_h     Peak  c90 Sig_h
+         T90_+2s Mean  W875RX1      12  -0.0605 1.71    []
+         T90_+2s Mean PCEPILFE       1   0.0050 2.15    []
+         T90_+2s Mean      ebp       3   0.0438 1.89    []
+         T90_+2s Mean macro_h1       5  -0.0034 2.15    []
+         T90_+2s Vol%  W875RX1       3 -22.4138 2.54   [3]
+         T90_+2s Vol% PCEPILFE       1  -7.9300 2.44    []
+         T90_+2s Vol%      ebp       0  19.3896 2.36    []
+         T90_+2s Vol% macro_h1       3  -6.6752 2.36    []
+      Rx5Day_+2s Mean  W875RX1      12  -0.0759 1.79    []
+      Rx5Day_+2s Mean PCEPILFE       1  -0.0162 2.00    []
+      Rx5Day_+2s Mean      ebp       1   0.0224 1.97    []
+      Rx5Day_+2s Mean macro_h1       2  -0.0011 1.90    []
+      Rx5Day_+2s Vol%  W875RX1       2 -14.9865 2.27    []
+      Rx5Day_+2s Vol% PCEPILFE       0  -5.5076 2.42    []
+      Rx5Day_+2s Vol%      ebp       0 -17.9376 2.24   [0]
+      Rx5Day_+2s Vol% macro_h1       2   7.9840 2.38    []
+zndx_-2s_drought Mean  W875RX1      12  -0.0971 2.08    []
+zndx_-2s_drought Mean PCEPILFE       3  -0.0249 2.19    []
+zndx_-2s_drought Mean      ebp       3   0.1085 2.19   [3]
+zndx_-2s_drought Mean macro_h1      12   0.0019 1.59    []
+zndx_-2s_drought Vol%  W875RX1       1  17.5888 2.12    []
+zndx_-2s_drought Vol% PCEPILFE       1  10.4184 2.07    []
+zndx_-2s_drought Vol%      ebp       2   6.8169 2.27    []
+zndx_-2s_drought Vol% macro_h1       1  14.3773 2.15    []

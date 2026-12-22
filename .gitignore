@@ -17,6 +17,9 @@ _book/
 *.html
 *.pdf
 *.tex
+*.aux
+*.fdb_latexmk
+*.fls
 
 # LIN/
 # Distribution / packaging

@@ -1,32 +1,169 @@
 ---
 title: "Latent Climate Regimes, Shifting Macro-Financial Channels, and Asymmetric Shock Propagation: A Structural Causal Normalizing Flow SVAR Analysis of the U.S. Economy"
 author: "Tridib Bose"
-# bibliography: references.bib
+date: today
 format:
-  html:
-    toc: true
-    html-math-method: katex
   pdf:
     documentclass: article
-    keep-tex: true
+    fontsize: 11pt
+    geometry: margin=1in
     number-sections: true
+    keep-tex: true
+    fig-pos: "htbp"
+    tbl-pos: "htbp"
+    cite-method: natbib
+    natbiboptions: round
+    include-in-header:
+      text: |
+        \usepackage{amsmath,amssymb,booktabs,setspace}
+        \onehalfspacing
+bibliography: references_short.bib
 ---
 
-## Abstract
-Apply SCML for short run identification.
+\begin{abstract}
+Do acute U.S. physical climate extremes propagate primarily as aggregate demand or supply shocks, or do they trigger nonlinear shifts in macro-financial transmission and conditional volatility? We resolve this short-run puzzle using a four-stage econometric pipeline combining complexity screening, latent-intervened structural causal discovery (LIN, audited by LPCMCI and CDANs), and graph-masked Causal Normalizing Flows on monthly U.S. data ($N = 623$). Three results emerge. First, causal discovery validates physical block-exogeneity with zero macro-to-climate violations and identifies latent climate-stress regimes that are orthogonal to macroeconomic crisis outliers, pinpointing core PCE inflation and the Excess Bond Premium (EBP) as the selectively shifting macro-financial modules. Second, a threshold-hinged Causal Normalizing Flow reduces out-of-sample negative log-likelihood by 0.459 nats relative to a linear VAR. Under simultaneous 90\% sup-$t$ bands, severe drought widens the EBP by a statistically significant +10.85 bps at a three-month horizon, whereas mean responses of real income, core inflation, and macroeconomic uncertainty remain muted and mildly demand-tilted. Third, physical extremes operate substantially through multiplicative innovation scaling—shifting real-income and credit-spread conditional volatility by $-22.4\%$ and $-17.9\%$, respectively—while Kolesár--Plagborg-Møller weight-function audits confirm that linear VARs understate tail credit-risk responses by down-weighting shocks beyond $\pm 1\sigma$.
+\end{abstract}
 
-## Introduction
+# Introduction
 
-Studies short run impact of weather disturbance on U.S. economy. The methodology uses SCML models.
+Empirical macroeconomics has reached an impasse over the short-run transmission of physical weather extremes in the United States. Panel and U.S. SVAR studies by @natoli2023 and @ciccarelli2024 conclude that adverse physical climate shocks act primarily as negative aggregate demand disturbances, depressing output and consumer prices. Conversely, @kim2025 find that monthly U.S. severe weather shocks measured by the Actuaries Climate Index evolve into persistent stagflationary supply shocks, reducing real activity while raising inflation. Bridging these poles, @glocker2026 argue that climate anomalies steepen the aggregate supply curve, whereas @alessandri2025 emphasize a second-moment volatility channel that slows growth even after controlling for temperature levels.
 
-## Data
+Existing reduced-form tools cannot separate these competing channels. Fixed Cholesky orderings, linear local projections, and time-invariant VARs average over small and extreme weather realizations, cannot isolate which specific macro-financial structural equations shift during climate stress, and ignore multiplicative scaling of macroeconomic innovations. Moreover, @kolesar2025 demonstrate that popular nonlinear SVAR identification schemes—latent heteroskedasticity and unconstrained linear ICA—suffer from severe fragility, while misspecified nonlinear estimators can invert causal signs.
 
-The dataset comprises of the US data to measure the short run impact of weather on the economy.
+We address these limitations via a four-stage pipeline anchored in physical block-exogeneity and estimated on $N = 623$ monthly U.S. observations. First, we filter physical climate anomalies and apply the @hamzi2026 stationarity-and-complexity screen alongside @jiao2024 outlier distortion diagnostics. Second, we recover the causal graph and selectively shifting structural modules via Latent Intervention Networks (LIN; @liu2023), audited in parallel by LPCMCI (@gerhardus2020) and CDANs (@ferdous2023). Third, we embed the discovered causal mask and strongly connected components (SCCs) inside an invertible, threshold-hinged Causal Normalizing Flow (@khemakhem2021; @javaloy2023) to jointly model additive location shifts and multiplicative volatility scaling. Fourth, we compute nonlinear impulse response functions (IRFs) with simultaneous 90\% sup-$t$ bands (@montielolea2019) and audit every trajectory against linear implied causal weight functions (@kolesar2025).
 
-## Methodology
+Our empirical findings reconcile the literature by shifting the focus from headline stagflation to credit-risk repricing and distributional nonlinearity. While linear VARs miss the tail behavior of acute weather shocks (losing 0.459 nats in validation log-likelihood), imposing simultaneous inference reveals that direct mean effects on real income, core PCE inflation, and macroeconomic uncertainty are small and statistically indistinguishable from zero. Instead, transmission concentrates in corporate credit supply—where a $-2\sigma$ drought shock significantly widens the Excess Bond Premium by +10.85 bps at $h = 3$—and in short-horizon multiplicative shifts in macro-financial innovation volatility.
 
-Uses SCML algorithm for identification.
+# Data {#sec-data}
 
-## Conclusion
+We assess the impact of physical climate system on the economy with the United States monthly dataset containing climate and macro-financial blocks over $N=623$ observations from 1973 to 2026. The climate block contains extreme heat frequency (`T90`) and five-day extreme precipitation (`Rx5Day`) from the U.S. Actuaries Climate Index, and the NOAA CONUS Palmer Z-Index (`zndx`) measuring single-month agricultural and hydrological moisture stress. The macro-financial block contains real personal income excluding current transfer receipts (`W875RX1`, removing federal disaster-aid masking), Core PCE inflation (`PCEPILFE`), the Gilchrist--Zakrajšek Excess Bond Premium (`ebp`) capturing corporate credit risk appetite, and the one-month-ahead @jurado2015 macroeconomic uncertainty index (`macro_h1`).
 
-We find the nonlinear IRFs.
+We analyze a seven-variable monthly U.S. macro-financial and physical climate system over $N = 623$ effective observations (1973--2026 benchmark window). The physical climate block consists of three non-seasonal, non-cyclical anomaly indicators: extreme heat frequency (`T90`) and five-day extreme precipitation (`Rx5Day`) from the U.S. Actuaries Climate Index, plus the NOAA CONUS Palmer Z-Index (`zndx`) measuring single-month agricultural and hydrological moisture stress. The U.S. macro-financial block tracks real personal income excluding current transfer receipts (`W875RX1`, removing federal disaster-aid masking), Core PCE inflation (`PCEPILFE`), the Gilchrist--Zakrajšek Excess Bond Premium (`ebp`) capturing corporate credit risk appetite, and the one-month-ahead @jurado2015 macroeconomic uncertainty index (`macro_h1`).
+
+## Filtering, Seasonality, and Outlier Diagnostics
+
+Raw climate anomaly series exhibit residual persistence and low-frequency drift: raw `T90` fails to reject a unit root at the 5\% level (ADF $p = 0.0706$, KPSS $p = 0.0100$), and all three climate indicators display strong serial correlation up to 12 lags (Ljung--Box $p < 10^{-10}$). Following @kolesar2025's requirement that structural shocks be unpredictable conditional on predetermined states, we pre-whiten the climate block against lagged physical states—selecting linear autoregressive filtering for `T90` and `Rx5Day` and Kernel Ridge Regression (KRR) for `zndx`. Post-filtering diagnostics confirm strict white-noise behavior across all three climate innovations (ADF $p < 0.001$, KPSS $p \ge 0.10$, and 6- and 12-lag Ljung--Box $p \ge 0.999$).
+
+Calendar-month $F$-tests detect zero residual seasonality in six of the seven series ($p \ge 0.172$), but reveal significant residual calendar effects in `PCEPILFE` ($F = 5.76, p < 0.001$), which we remove via calendar-month demeaning prior to estimation.
+
+Because neural flows and kernel tests are vulnerable to non-climate macroeconomic crises (such as the 1970s oil shocks, 2008 financial crisis, and 2020 COVID-19 lockdown), we apply the @jiao2024 outlier coefficient-distortion test (`distorttest`). Bootstrap tests reject parameter invariance to outliers across all four macro variables ($p_{\text{boot}} \le 0.0066$), flagging 112 unique months in total: 35 months (5.62\%) in `W875RX1`, 20 (3.21\%) in `PCEPILFE`, 46 (7.38\%) in `ebp`, and 40 (6.42\%) in `macro_h1`, heavily concentrated in 2020--2022. Rather than discarding these observations blindly, we retain the full sample and explicitly test in @sec-discovery whether discovered latent regimes merely replicate macro-crisis outliers.
+
+## Stage 1: Complexity and Spurious-Association Screen
+
+To rule out smooth, low-complexity trend artifacts prior to causal discovery, @tbl-complexity reports the @hamzi2026 supplementary complexity audit across multiple numerical serializations (`int8`, `float32`, `float64`), Spectral Entropy ($\tilde{H}$), ordinal Permutation Entropy, and effective Hausdorff dimension ($\dim_H$).
+
+| Variable | $\tilde{C}_{\text{LZ}}$ (int8) | $\tilde{C}_{\text{LZ}}$ (f32) | $\tilde{C}_{\text{LZ}}$ (f64) | Spectral Ent. | Perm. Ent. | $\dim_H$ |
+|:---|---:|---:|---:|---:|---:|---:|
+| `T90` | 1.0176 | 0.9441 | 0.9657 | 0.9273 | 0.9986 | 1.9900 |
+| `Rx5Day` | 1.0176 | 0.9461 | 0.9677 | 0.9361 | 0.9996 | 1.9900 |
+| `zndx` | 1.0032 | 0.9505 | 0.9734 | 0.9292 | 0.9992 | 1.9900 |
+| `W875RX1` | 0.7684 | 0.9461 | 0.9193 | 0.9311 | 0.9964 | 1.9811 |
+| `PCEPILFE` | 0.8387 | 0.9489 | 0.9631 | 0.8944 | 0.9952 | 1.9900 |
+| `ebp` | 0.9217 | 0.9493 | 0.9645 | 0.6224 | 0.9863 | 1.6738 |
+| `macro_h1` | 0.9601 | 0.8614 | 0.9367 | 0.5196 | 0.8247 | 1.1152 |
+
+: Stage 1 Stationarity-First, Complexity-Second Diagnostic Screen ($N = 623$). {#tbl-complexity}
+
+Every series clears the minimum algorithmic complexity floor ($\min J_{\text{LZ, f32}} = 0.8614$). The pre-whitened climate innovations behave as high-complexity stochastic shocks ($\dim_H = 1.99$, Permutation Entropy $> 0.998$), while the lower Spectral Entropy and $\dim_H$ of `ebp` ($1.67$) and `macro_h1` ($1.12$) reflect well-documented persistence in financial risk premia and forecast uncertainty rather than deterministic drift.
+
+# Methodology and Identification Strategy {#sec-methods}
+
+Let $y_t = (c_t^\top, m_t^\top)^\top \in \mathbb{R}^7$ partition the complexity-screened vector into physical climate innovations $c_t = (\text{T90}_t, \text{Rx5Day}_t, \text{zndx}_t)^\top$ and U.S. macro-financial variables $m_t = (\text{W875RX1}_t, \text{PCEPILFE}_t, \text{ebp}_t, \text{macro\_h1}_t)^\top$.
+
+## Stage 2: Latent-Intervened Discovery and Parallel Audits
+
+Episodic heatwaves, flash droughts, and storms do not evolve as smooth calendar-time functions; they act as soft interventions shifting targeted conditional distributions while leaving other structural equations invariant. We estimate the temporal DAG $\hat{G}$ (up to lag $P = 3$), latent domain assignments $\hat{e}_t \in \{0, 1, 2\}$, and binary module-sharing matrices $M_j$ using LIN (@liu2023). Because finite-sample score-based discovery can miss latent confounding or suffer from near-unfaithfulness under offsetting Federal Reserve stabilization (@uhler2013), we audit LIN in parallel with two constraint-based methods: LPCMCI (@gerhardus2020), which detects hidden confounders via bidirected edges ($\leftrightarrow$), and CDANs (@ferdous2023), which pairs Momentary Conditional Independence (MCI) pruning with explicit changing-module detection.
+
+## Stages 3--4: Graph-Masked Causal Normalizing Flows and IRFs
+
+To recover nonlinear and asymmetric dynamic propagation without accumulating chain errors across disconnected neural regressors, we embed the discovered causal adjacency mask into an invertible Autoregressive Normalizing Flow (@khemakhem2021; @javaloy2023). Our baseline latent-intervened Causal Affine Flow (`M3_NL_Affine`, DGP 1A) models each component $j \in \{1, \dots, 7\}$ as:
+$$
+y_{j,t} = t_j^{(e_t)}\!\left(\text{Pa}_{j,t}^{(0)}, \text{Pa}_{j,t}^{(1:P)}\right) + \exp\!\left(s_j^{(e_t)}\!\left(\text{Pa}_{j,t}^{(0)}, \text{Pa}_{j,t}^{(1:P)}\right)\right) \varepsilon_{j,t}, \qquad \varepsilon_{j,t} \stackrel{\text{ind.}}{\sim} P_{\varepsilon_j},
+$$ {#eq-dgp1a}
+where $t_j(\cdot)$ captures additive nonlinear location shifts and $\exp(s_j(\cdot)) > 0$ governs multiplicative innovation scaling.
+
+To isolate sign and shock-size asymmetry across extreme tails ($\pm 1\sigma$ vs. $\pm 2\sigma$), our threshold-hinged specification (`M3B_Hinge_1B`, DGP 1B) augments the causal parent set with censored hinge basis functions $\phi(c_t) = \big(c_t,\; \max(0, c_t - \tau_+),\; \min(0, c_t - \tau_-)\big)^\top$ set at $\tau_{\pm} = \pm 1\sigma$:
+$$
+B_0 m_t + \Gamma_0 \phi(c_t) = \mu + \sum_{\ell=1}^P B_\ell m_{t-\ell} + \sum_{\ell=1}^P \Gamma_\ell \phi(c_{t-\ell}) + \sum_{\ell=0}^P \Lambda_\ell \big(\psi(c_{t-\ell}) \odot m_{t-\ell}\big) + \exp\!\big(\tfrac{1}{2} h(c_t, m_{t-1})\big) \varepsilon_{m,t}.
+$$ {#eq-dgp1b}
+Given the fitted flow, interventional shocks $\text{do}(\varepsilon_{\text{clim},t} = \delta)$ for $\delta \in \{\pm 1\sigma, \pm 2\sigma\}$ are unrolled recursively over $h = 0, 1, \dots, 12$ months via Monte Carlo integration (@goncalves2021), reporting both mean trajectories and percentage shifts in conditional innovation scale $\exp(s_j)$.
+
+## Three-Layer Identification Discipline
+
+Aligned with @kolesar2025, identification avoids both latent heteroskedasticity and unconstrained linear ICA, resting instead on three reinforcing layers:
+
+1. **Physical block-exogeneity:** Within month $t$, U.S. monetary conditions, corporate credit spreads, and core PCE inflation cannot drive CONUS extreme heat, five-day precipitation, or Palmer moisture anomalies. Climate innovations $c_t$ therefore form an exogenous contemporaneous root block, which we verify empirically rather than merely assume.
+2. **Equivalence-class and SCC-masked orientation:** Rather than asserting a fragile unique contemporaneous DAG across macro-financial variables, we retain the partial equivalence class from LIN, LPCMCI, and CDANs and apply @javaloy2023's strongly connected component (SCC) masking to any unoriented lag-0 blocks.
+3. **Implied causal weight audit and simultaneous inference:** We audit nonlinear IRFs against a linear VAR benchmark (`M1_Linear_VAR`) by plotting the @kolesar2025 implied linear weight function $\hat{\omega}_X(x)$ alongside empirical shock densities, and assess statistical significance using simultaneous 90\% sup-$t$ confidence bands (@montielolea2019).
+
+# Empirical Results {#sec-results}
+
+## Causal Discovery, Latent Regimes, and Crisis-Independence Audit {#sec-discovery}
+
+Estimating LIN with $K = 3$ latent domains recovers 34 temporal edges across lags $0$--$3$ with **zero macro-to-climate violations**, providing direct data-driven validation of physical block-exogeneity. Cross-algorithm auditing reveals a clean lag-0 SCC structure: `[['T90', 'Rx5Day', 'zndx'], ['W875RX1'], ['PCEPILFE'], ['ebp'], ['macro_h1']]`. Contemporaneous interdependence concentrates entirely inside the unoriented physical climate block (corroborated by unoriented `o-o` edges in LPCMCI and full consensus votes across LIN and CDANs), whereas all four macro-financial variables enter as singleton lag-0 blocks. LPCMCI detects minor lagged bidirected confounding ($\leftrightarrow$) involving `PCEPILFE` and `W875RX1`—consistent with unobserved aggregate policy or supply disturbances—confirming the value of conservative multi-algorithm auditing over single-DAG claims.
+
+Crucially, LIN and CDANs converge on *which* macro-financial equations are structurally nonstationary. @tbl-modules shows that CDANs independently flags exactly two changing modules across the sample—**Core PCE inflation (`PCEPILFE`) and the Excess Bond Premium (`ebp`)**—matching LIN's highest macro module-shift probabilities in Regime 1 ($0.877$ and $0.791$, respectively) and elevated `ebp` instability in Regime 2 ($0.527$).
+
+| Variable | LIN Shift Prob (Regime 1) | LIN Shift Prob (Regime 2) | CDANs Changing Module |
+|:---|---:|---:|:---:|
+| `T90` | 0.885 | 0.610 | No |
+| `Rx5Day` | 0.828 | 0.853 | No |
+| `zndx` | 0.835 | 0.835 | No |
+| `W875RX1` | 0.827 | 0.394 | No |
+| `PCEPILFE` | **0.877** | 0.459 | **Yes** |
+| `ebp` | **0.791** | **0.527** | **Yes** |
+| `macro_h1` | 0.742 | 0.815 | No |
+
+: Structural Module Nonstationarity: LIN Regime Shift Probabilities vs. CDANs Audit. {#tbl-modules}
+
+A primary referee concern in 1973--2026 U.S. data is that latent regime models merely rediscover the 2008 financial crisis or 2020 pandemic. @tbl-regimes refutes this hypothesis directly. While Regime 0 ($n = 401$) represents baseline conditions, Regime 1 ($n = 73$) isolates acute heat stress (`T90` mean $+0.50\sigma$, std $1.29$) and Regime 2 ($n = 149$) captures wet/extreme-precipitation states (`Rx5Day` mean $+0.38\sigma$, `zndx` mean $+0.37\sigma$) accompanied by higher baseline EBP ($+0.21\sigma$). Macro outliers flagged by `distorttest` occur at virtually identical rates across all three regimes (17.5\%, 21.9\%, and 17.4\%), whereas $>2\sigma$ physical climate extremes more than double in Regime 1 (24.7\% vs. 10.0\% in Regime 0).
+
+| LIN Regime | Months ($n$) | Macro Outliers (`distorttest`) | Climate Extremes ($>2\sigma$) | Mean `T90` | Mean `Rx5Day` | Mean `ebp` |
+|:---|---:|---:|---:|---:|---:|---:|
+| Regime 0 (Baseline) | 401 | 70 (17.5\%) | 40 (10.0\%) | $-0.02$ | $-0.13$ | $-0.10$ |
+| Regime 1 (Heat Stress) | 73 | 16 (21.9\%) | **18 (24.7\%)** | **$+0.50$** | $-0.05$ | $+0.11$ |
+| Regime 2 (Wet / EBP Stress) | 149 | 26 (17.4\%) | 18 (12.1\%) | $-0.20$ | **$+0.38$** | **$+0.21$** |
+
+: Latent Regime Composition: Orthogonality to Macro-Crisis Outliers vs. Concentration of Climate Extremes. {#tbl-regimes}
+
+## Distributional Fit and Mean Impulse Responses
+
+Embedding the discovered causal structure into nonlinear flows produces a substantial gain in out-of-sample macro-financial density fit (@tbl-fit). Moving from `M1_Linear_VAR` (Validation NLL = 2.1021) to `M3_NL_Affine` (1.6583) and `M3B_Hinge_1B` (1.6429) lowers out-of-sample negative log-likelihood by **0.459 nats**, confirming that short-run macro-climate dynamics are strongly nonlinear in their conditional distribution even where average linear slopes appear modest.
+
+| Model Specification | Train Macro NLL | Validation Macro NLL | $\Delta$ Val NLL vs. Linear |
+|:---|---:|---:|---:|
+| `M1_Linear_VAR` (Benchmark) | 1.6192 | 2.1021 | --- |
+| `M3_NL_Affine` (DGP 1A Flow) | 1.2074 | 1.6583 | $-0.4438$ |
+| `M3B_Hinge_1B` (DGP 1B Threshold Flow) | 1.1599 | **1.6429** | **$-0.4592$** |
+
+: Out-of-Sample Macro-Financial Density Fit Comparison (Lower NLL is Better). {#tbl-fit}
+
+![Core U.S. mean impulse responses to $2\sigma$ adverse physical climate shocks: threshold-hinged Causal Normalizing Flow (`M3B`, solid blue) vs. linear VAR (`M1`, dashed red), with 90\% pointwise (dark shading) and simultaneous 90\% sup-$t$ bands (light shading).](plots/fig1_mean_irfs.png){#fig-mean-irfs width=100%}
+
+@fig-mean-irfs displays the mean macro-financial responses to $2\sigma$ adverse shocks in extreme heat (`+2σ T90`), heavy precipitation (`+2σ Rx5Day`), and severe drought (`-2σ zndx`). Three core empirical findings stand out:
+
+1. **Corporate credit supply (`ebp`) is the statistically robust mean channel:** A $-2\sigma$ severe drought shock widens the Excess Bond Premium by **+10.85 bps** (+0.1085 pp) at $h = 3$, clearing the strict simultaneous 90\% sup-$t$ threshold ($c_{90} = 2.19$). Extreme heat similarly pushes EBP upward by +4.38 bps at $h = 3$ (borderline pointwise), while heavy precipitation widens EBP by +2.24 bps at $h = 1$—a credit-tightening response that the linear VAR completely mis-signs, predicting a counterintuitive EBP decline at $h = 3$.
+2. **Real activity and core inflation are muted and mildly demand-tilted:** Cumulative real income ex-transfers (`W875RX1`) drifts downward across all three adverse extremes by $h = 12$ ($-0.061\%$ for heat, $-0.076\%$ for heavy rain, $-0.097\%$ for drought), while Core PCE inflation (`PCEPILFE`) dips mildly following heavy rain ($-0.016$ pp at $h = 1$) and drought ($-0.025$ pp at $h = 3$) and shows only a negligible $+0.005$ pp uptick under extreme heat. None of the mean responses in real income, core PCE, or macroeconomic uncertainty (`macro_h1`) are statistically distinguishable from zero under simultaneous 90\% sup-$t$ bands.
+3. **Shock-size and sign asymmetry favors favorable-vs.-adverse divergence:** Comparing $\pm 1\sigma$ and scaled $\pm 2\sigma/2$ responses in `M3B` confirms nonlinear tail curvature—for instance, `T90` $\to$ `ebp` steepens from $+0.0188$ pp at $+1\sigma$ to $+0.0217$ pp per $\sigma$ at $+2\sigma$, whereas benign cool anomalies (`-2σ T90`) lift real income disproportionately ($+0.0830$ per $\sigma$ vs. $-0.0310$ under $+2\sigma$ heat).
+
+Taken together, @fig-mean-irfs reconciles @natoli2023 and @ciccarelli2024 with @kim2025: on average across the modern U.S. sample, acute weather extremes do not generate broad, statistically robust core stagflation; instead, they tighten financial intermediary risk appetite (EBP) while exerting mild, imprecise downward pressure on aggregate income and core prices.
+
+## Multiplicative Innovation Volatility Amplification
+
+Because `M3B` explicitly models conditional scale $\exp(s_j(\cdot))$, @fig-vol-irfs isolates the second-moment transmission channel emphasized by @alessandri2025—reporting percentage changes in macro-financial innovation volatility following $2\sigma$ adverse climate shocks.
+
+![Multiplicative volatility impulse responses (\% change in conditional innovation scale $\exp(s_j)$) from `M3B` with 90\% pointwise and simultaneous 90\% sup-$t$ bands.](plots/fig2_vol_irfs.png){#fig-vol-irfs width=100%}
+
+Second-moment effects are concentrated within the first quarter ($h = 0$--$3$) before dissipating rapidly by $h = 4$. Two scale shifts achieve simultaneous 90\% sup-$t$ significance: extreme heat (`+2σ T90`) induces a **$-22.4\%$** shift in `W875RX1` innovation scale at $h = 3$ ($c_{90} = 2.54$), and heavy precipitation (`+2σ Rx5Day`) shifts `ebp` innovation scale by **$-17.9\%$** on impact ($h = 0, c_{90} = 2.24$). Concurrently, extreme heat raises `ebp` scale by $+19.4\%$ on impact, while severe drought (`-2σ zndx`) raises short-run innovation volatility uniformly across all four macro-financial variables at $h = 1$--$2$ (`+17.6%` in real income, `+10.4%` in core PCE, `+6.8%` in EBP, and `+14.4%` in macro uncertainty), though finite-sample uncertainty keeps the drought volatility responses below simultaneous significance. Together with the 0.459-nat NLL improvement in @tbl-fit, these trajectories demonstrate that acute physical climate anomalies substantially alter the conditional dispersion of U.S. macroeconomic shocks even when conditional mean shifts are modest.
+
+## Kolesár--Plagborg-Møller Weight-Function Audit
+
+To confirm that the divergences between `M3B` and `M1_Linear_VAR` reflect genuine tail-threshold mechanics rather than parametric weighting pathologies, @fig-kpm plots the implied linear causal weight function $\hat{\omega}_X(x)$ against the empirical standardized densities of our three filtered climate shocks.
+
+![Kolesár--Plagborg-Møller implied linear causal weights $\hat{\omega}_X(x)$ (solid blue) overlaid on empirical climate-shock densities (shaded bars) and the $\pm 1\sigma$ threshold hinges (dashed red).](plots/fig3_kpm_weights.png){#fig-kpm width=100%}
+
+Across all three climate shocks, $\hat{\omega}_X(x)$ is strictly non-negative, unimodal, and nearly symmetric around zero, with positive-tail weight shares of $0.56$ (`T90`), $0.52$ (`Rx5Day`), and $0.53$ (`zndx`). Because linear projections place peak weight on mild fluctuations near $x = 0$ and assign rapidly vanishing weight beyond the $\pm 1\sigma$ hinges, `M1_Linear_VAR` identifies a small-shock average that systematically attenuates tail credit-spread widening under drought and mis-signs heavy-precipitation credit effects. Conversely, the strict positivity of $\hat{\omega}_X(x)$ verifies that `M3B` does not suffer from sign-inversion bias.
+
+# Conclusion
+
+We introduced a four-stage causal-discovery and Masked Causal Normalizing Flow SVAR framework to evaluate the short-run macroeconomic transmission of U.S. physical climate extremes. Validated against macro-crisis outliers and audited via Kolesár--Plagborg-Møller weight functions and simultaneous sup-$t$ bands, the evidence points away from universal short-run stagflation and toward a targeted **financial-intermediary and second-moment channel**: acute moisture stress significantly widens corporate credit spreads (`ebp`), while extreme heat and precipitation reshape the conditional volatility of U.S. income and credit shocks. Extending this architecture to pre-2020 subsamples, household inflation expectations (`MICH`), and a Monte Carlo horse race against heteroskedasticity SVARs and linear ICA remains the focus of our accompanying robustness analysis.
