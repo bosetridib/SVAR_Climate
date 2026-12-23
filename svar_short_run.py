@@ -395,6 +395,7 @@ outlier_mask = outlier_mask_core.copy()
 from tigramite import data_processing as pp
 from tigramite.lpcmci import LPCMCI
 from tigramite.independence_tests.robust_parcorr import RobustParCorr
+from tigramite.independence_tests.gpdc import GPDC
 from cdans import CDANs
 
 def build_climate_assumptions(n_vars, n_clim=3, tau_max=3):
@@ -622,9 +623,284 @@ print("\n=== 4. Step-4 Lag-0 SCC Blocks ===\n", sccs)
 #         'lin_pth_path': save_path
 #     }, f)
 
+import pickle
+with open('step3_core.pkl', 'rb') as f:  # change filename if saved as 'data.pkl'
+    v = pickle.load(f)
+
+df_core_std = v['df_std']
+cols        = v['cols']
+macro_col   = v['macro_col']
+n_clim      = v['n_clim']
+A0          = v['A0']
+AL          = v['AL']
+sccs        = v['sccs']
+e_hat       = v['e_hat']
+
+# Optional (needed for Step 5 / paper tables)
+standardize_params = v.get('standardize_params')
+outlier_mask       = v.get('outlier_mask')
+
+#############################################
+
+#############################################
+
+import copy, pickle
+import numpy as np
+import pandas as pd
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from scipy.sparse.csgraph import connected_components
+
+with open('step3_core.pkl', 'rb') as f:
+    v = pickle.load(f)
+df_core_std, cols, n_clim, A0, AL, e_hat = v['df_std'], v['cols'], v['n_clim'], v['A0'], v['AL'], v['e_hat']
+
+def build_step4_masks(A0, AL, cols, n_clim=3, scc_perm=None):
+    d = len(cols)
+    A0 = np.asarray(A0, dtype=int).copy()
+    np.fill_diagonal(A0, 0)
+    A0[n_clim:, :n_clim] = 0
+    n_scc, labels = connected_components(A0, directed=True, connection='strong')
+    scc_adj = np.zeros((n_scc, n_scc), dtype=int)
+    for i in range(d):
+        for j in range(d):
+            if A0[i, j] and labels[i] != labels[j]:
+                scc_adj[labels[i], labels[j]] = 1
+    in_deg = scc_adj.sum(axis=0).tolist()
+    members = {c: [i for i in range(d) if labels[i] == c] for c in range(n_scc)}
+    is_clim = {c: all(i < n_clim for i in members[c]) for c in range(n_scc)}
+    ready = sorted([c for c in range(n_scc) if in_deg[c] == 0],
+                   key=lambda c: (0 if is_clim[c] else 1, min(members[c])))
+    order = []
+    while ready:
+        c = ready.pop(0)
+        m = list(scc_perm[tuple(members[c])]) if (scc_perm and tuple(members[c]) in scc_perm) else members[c]
+        order.extend(m)
+        for nxt in range(n_scc):
+            if scc_adj[c, nxt]:
+                in_deg[nxt] -= 1
+                if in_deg[nxt] == 0:
+                    ready.append(nxt)
+                    ready.sort(key=lambda x: (0 if is_clim[x] else 1, min(members[x])))
+    pos = {node: k for k, node in enumerate(order)}
+    M0 = np.zeros((d, d), dtype=int)
+    for i in range(d):
+        for j in range(d):
+            if i != j and A0[i, j] and pos[i] < pos[j]:
+                M0[i, j] = 1
+    ML = np.asarray(AL, dtype=int).copy()
+    for l in range(ML.shape[0]):
+        ML[l, :n_clim, n_clim:] = 1
+        for j in range(n_clim, d):
+            ML[l, j, j] = 1
+        ML[l, n_clim:, :n_clim] = 0
+    return order, M0, ML
+
+class CausalAffineFlow(nn.Module):
+    def __init__(self, order, M0, ML, n_clim=3, K=3, hidden=12,
+                 nonlinear=True, heteroskedastic=True, use_regime=True, student_t=True):
+        super().__init__()
+        self.order, self.n_clim, self.K = list(order), n_clim, K
+        self.d, self.P_lag = M0.shape[0], ML.shape[0]
+        self.nonlinear, self.heteroskedastic = nonlinear, heteroskedastic
+        self.use_regime, self.student_t = use_regime, student_t
+
+        self.register_buffer('M0', torch.tensor(M0, dtype=torch.float32))
+        self.register_buffer('ML', torch.tensor(ML.reshape(self.P_lag * self.d, self.d), dtype=torch.float32))
+
+        in_dim = self.d + self.P_lag * self.d + K
+        self.lin_t = nn.ModuleList([nn.Linear(in_dim, 1) for _ in range(self.d)])
+        self.const_s = nn.Parameter(torch.zeros(self.d))
+        self.lin_s = nn.ModuleList([nn.Linear(in_dim, 1) for _ in range(self.d)]) if heteroskedastic else None
+        self.mlp_t = nn.ModuleList([
+            nn.Sequential(nn.Linear(in_dim, hidden), nn.Tanh(), nn.Linear(hidden, 1))
+            for _ in range(self.d)
+        ]) if nonlinear else None
+        self.mlp_s = nn.ModuleList([
+            nn.Sequential(nn.Linear(in_dim, hidden), nn.Tanh(), nn.Linear(hidden, 1))
+            for _ in range(self.d)
+        ]) if (nonlinear and heteroskedastic) else None
+
+        with torch.no_grad():
+            for j in range(self.d):
+                self.lin_t[j].weight[:, -K:].zero_()
+                if self.lin_s is not None:
+                    self.lin_s[j].weight.zero_(); self.lin_s[j].bias.zero_()
+                if self.mlp_t is not None:
+                    self.mlp_t[j][0].weight[:, -K:].zero_()
+                    self.mlp_t[j][-1].weight.zero_(); self.mlp_t[j][-1].bias.zero_()
+                if self.mlp_s is not None:
+                    self.mlp_s[j][0].weight[:, -K:].zero_()
+                    self.mlp_s[j][-1].weight.zero_(); self.mlp_s[j][-1].bias.zero_()
+
+        self.raw_df = nn.Parameter(torch.full((self.d,), 5.5)) if student_t else None
+
+    def df(self):
+        return 2.5 + F.softplus(self.raw_df)
+
+    def _node_params(self, j, y0, ylag, reg_oh):
+        r_in = reg_oh if (self.use_regime and j >= self.n_clim) else torch.zeros_like(reg_oh)
+        inp = torch.cat([y0 * self.M0[:, j], ylag * self.ML[:, j], r_in], dim=1)
+        t_j = self.lin_t[j](inp).squeeze(-1)
+        if self.nonlinear:
+            t_j = t_j + self.mlp_t[j](inp).squeeze(-1)
+        if self.heteroskedastic:
+            ds = self.lin_s[j](inp).squeeze(-1) + (self.mlp_s[j](inp).squeeze(-1) if self.nonlinear else 0.0)
+            s_j = (self.const_s[j] + 1.5 * torch.tanh(ds / 1.5)).clamp(-3.0, 2.0)
+        else:
+            s_j = self.const_s[j].expand(y0.size(0))
+        return t_j, s_j
+
+    def inverse(self, y0, ylag, reg_oh):
+        eps_list, s_list = [], []
+        for j in range(self.d):
+            t_j, s_j = self._node_params(j, y0, ylag, reg_oh)
+            eps_list.append((y0[:, j] - t_j) * torch.exp(-s_j))
+            s_list.append(s_j)
+        return torch.stack(eps_list, dim=1), torch.stack(s_list, dim=1)
+
+    @torch.no_grad()
+    def forward(self, eps, ylag, reg_oh):
+        y = torch.zeros_like(eps)
+        for j in self.order:
+            t_j, s_j = self._node_params(j, y, ylag, reg_oh)
+            y[:, j] = t_j + torch.exp(s_j) * eps[:, j]
+        return y
+
+    def nll(self, y0, ylag, reg_oh, macro_only=False):
+        eps, log_s = self.inverse(y0, ylag, reg_oh)
+        if self.student_t:
+            nu = self.df().unsqueeze(0)
+            nll_j = (
+                torch.lgamma(0.5 * nu) - torch.lgamma(0.5 * (nu + 1.0))
+                + 0.5 * torch.log(nu * np.pi)
+                + 0.5 * (nu + 1.0) * torch.log1p((eps ** 2) / nu)
+                + log_s
+            )
+        else:
+            nll_j = 0.5 * (np.log(2 * np.pi) + eps ** 2) + log_s
+        return nll_j[:, self.n_clim:].sum(1).mean() if macro_only else nll_j.sum(1).mean()
+
+def fit_flow(Y0, Ylag, reg_oh, order, M0, ML, n_clim=3, K=3, split_frac=0.8,
+             epochs=600, lr=2e-3, wd=5e-2, patience=60, warmup=20, seed=42, init_from=None, **kwargs):
+    torch.manual_seed(seed)
+    sp = int(len(Y0) * split_frac)
+    net = CausalAffineFlow(order, M0, ML, n_clim=n_clim, K=K, **kwargs)
+    if init_from is not None:
+        sd = net.state_dict()
+        for k, val in init_from.state_dict().items():
+            if k in sd and sd[k].shape == val.shape:
+                sd[k] = val.clone()
+        net.load_state_dict(sd)
+        if net.use_regime and not init_from.use_regime:
+            with torch.no_grad():
+                for j in range(net.d):
+                    net.lin_t[j].weight[:, -K:].zero_()
+                    if net.lin_s is not None: net.lin_s[j].weight[:, -K:].zero_()
+                    if net.mlp_t is not None: net.mlp_t[j][0].weight[:, -K:].zero_()
+                    if net.mlp_s is not None: net.mlp_s[j][0].weight[:, -K:].zero_()
+
+    decay = [p for p in net.parameters() if p.ndim >= 2]
+    no_decay = [p for p in net.parameters() if p.ndim < 2]
+    opt = torch.optim.AdamW([{'params': decay, 'weight_decay': wd},
+                             {'params': no_decay, 'weight_decay': 0.0}], lr=lr)
+
+    net.eval()
+    with torch.no_grad():
+        best_val = net.nll(Y0[sp:], Ylag[sp:], reg_oh[sp:], macro_only=True).item() if init_from is not None else np.inf
+    best_state, wait, best_ep = copy.deepcopy(net.state_dict()), 0, 0
+
+    for ep in range(1, epochs + 1):
+        net.train()
+        opt.zero_grad()
+        loss = net.nll(Y0[:sp], Ylag[:sp], reg_oh[:sp])
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0)
+        opt.step()
+
+        net.eval()
+        with torch.no_grad():
+            val_loss = net.nll(Y0[sp:], Ylag[sp:], reg_oh[sp:], macro_only=True).item()
+        if val_loss < best_val - 1e-5:
+            best_val, best_state, wait, best_ep = val_loss, copy.deepcopy(net.state_dict()), 0, ep
+        elif ep >= warmup:
+            wait += 1
+            if wait >= patience:
+                break
+
+    net.load_state_dict(best_state)
+    net.eval()
+    with torch.no_grad():
+        res = {
+            'Train_Macro_NLL': round(net.nll(Y0[:sp], Ylag[:sp], reg_oh[:sp], macro_only=True).item(), 4),
+            'Val_Macro_NLL':   round(net.nll(Y0[sp:], Ylag[sp:], reg_oh[sp:], macro_only=True).item(), 4),
+            'Val_Total_NLL':   round(net.nll(Y0[sp:], Ylag[sp:], reg_oh[sp:], macro_only=False).item(), 4),
+            'Best_Ep':         best_ep,
+        }
+    return net, res
+
+# Run strictly nested Student-t horse race
+P_lag = AL.shape[0]
+order, M0, ML = build_step4_masks(A0, AL, cols, n_clim=n_clim)
+idx = df_core_std.index[P_lag:].intersection(e_hat.index)
+pos = df_core_std.index.get_indexer(idx)
+X_all = df_core_std.to_numpy(float)
+Y0 = torch.tensor(X_all[pos], dtype=torch.float32)
+Ylag = torch.tensor(np.hstack([X_all[pos - l] for l in range(1, P_lag + 1)]), dtype=torch.float32)
+K = int(e_hat.max()) + 1
+reg_oh = F.one_hot(torch.tensor(e_hat.loc[idx].to_numpy(int), dtype=torch.long), num_classes=K).float()
+
+specs = {
+    'M1_Linear_VAR':       dict(nonlinear=False, heteroskedastic=False, use_regime=False, student_t=True),
+    'M2_NL_Homosked':      dict(nonlinear=True,  heteroskedastic=False, use_regime=False, student_t=True),
+    'M3_NL_Affine_Exp':    dict(nonlinear=True,  heteroskedastic=True,  use_regime=False, student_t=True),
+    'M4_Regime_Affine_1A': dict(nonlinear=True,  heteroskedastic=True,  use_regime=True,  student_t=True),
+}
+
+flows, rows, prev = {}, [], None
+for name, kw in specs.items():
+    is_m1 = (prev is None)
+    m, r = fit_flow(
+        Y0, Ylag, reg_oh, order, M0, ML, n_clim=n_clim, K=K,
+        epochs=800 if is_m1 else 600,
+        lr=5e-3 if is_m1 else 2e-3,
+        wd=1e-2 if is_m1 else 5e-2,
+        warmup=100 if is_m1 else 20,
+        patience=80 if is_m1 else 60,
+        init_from=prev, **kw
+    )
+    flows[name], prev = m, m
+    rows.append({'Model': name, **r})
+
+cmp_df = pd.DataFrame(rows).set_index('Model')
+print("=== Step 4 Model Comparison (Student-t, Lower NLL = Better) ===\n", cmp_df)
+
+best_flow = flows['M4_Regime_Affine_1A']
+with torch.no_grad():
+    eps_hat, log_s_hat = best_flow.inverse(Y0, Ylag, reg_oh)
+    recon_err = (best_flow.forward(eps_hat, Ylag, reg_oh) - Y0).abs().max().item()
+    scale_df = pd.DataFrame(torch.exp(log_s_hat).numpy(), index=idx, columns=cols)
+    dfs = pd.Series(best_flow.df().numpy(), index=cols).round(2)
+
+print(f"\nMax invertibility error: {recon_err:.2e}")
+print("\nStudent-t degrees of freedom (lower = heavier tails):\n", dfs[cols[n_clim:]])
+print("\n=== Multiplicative Scale exp(s_j) Summary (Macro Block) ===")
+print(scale_df[cols[n_clim:]].describe().loc[['mean', 'std', 'min', 'max']].round(3))
+
+torch.save({
+    'states': {k: m.state_dict() for k, m in flows.items()},
+    'specs': specs, 'order': order, 'M0': M0, 'ML': ML,
+    'cols': cols, 'n_clim': n_clim, 'K': K,
+}, 'step4_core_flows.pt')
+
+
+
+
 ####################################################################
 #                           STEP 5
 ####################################################################
+
 
 import copy, pickle
 import numpy as np
