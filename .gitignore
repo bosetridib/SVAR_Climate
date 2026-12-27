@@ -20,6 +20,8 @@ _book/
 *.aux
 *.fdb_latexmk
 *.fls
+*.bbl
+*.blg
 
 # LIN/
 # Distribution / packaging
