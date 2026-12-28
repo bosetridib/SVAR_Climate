@@ -5,7 +5,7 @@ date: today
 format:
   pdf:
     documentclass: article
-    fontsize: 11pt
+    fontsize: 12pt
     geometry: margin=1in
     number-sections: true
     keep-tex: true
